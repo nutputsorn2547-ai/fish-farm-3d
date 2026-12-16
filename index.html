@@ -212,6 +212,7 @@ body.ar #arUI{display:block}
 #arAim{display:none;position:absolute;left:50%;top:calc(50% + 36px);transform:translateX(-50%);background:rgba(4,20,32,.75);padding:3px 10px;border-radius:10px;font-size:13px;text-align:center;max-width:90vw}
 .arBar{display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);width:min(560px,96vw);padding:10px;flex-direction:column;gap:8px;max-height:60vh;overflow:auto}
 .arRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.arRow input[type=range]{flex:1;min-width:90px}.arRow .big{flex:1}
+#arUI button.on{outline:2px solid #5fe0ff;background:rgba(95,224,255,.28)}
 #aqUI{display:none}
 body.aq #aqUI{display:block}
 body.aq > .panel, body.aq #ocLoad{display:none!important}
@@ -450,16 +451,29 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   </div>
   <input type="file" id="arFile" accept="image/*" capture="environment" style="display:none">
   <div id="arScan" class="panel arBar">
-    <div class="muted"><b>🔎 สแกนห้อง (ไม่ใช้เอไอ)</b> มือถือไม่มีเซนเซอร์วัดระยะ จึงให้เล็งจุดที่พื้นชนผนังหรือขาเฟอร์นิเจอร์แล้วกดปัก โดยหันรอบตัวปักได้หลายจุด จะข้ามก็ได้ ปลาจะว่ายทะลุทุกอย่าง</div>
-    <div class="arRow"><span>🧍 ความสูงมือถือจากพื้น</span><input type="range" id="arH" min="0.2" max="1.8" step="0.05" value="1.4"><b id="arHV">1.40 ม.</b></div>
-    <div class="arRow"><button class="sm" data-arh="1.4">🧍 ยืน</button><button class="sm" data-arh="1.0">🪑 นั่ง</button><button class="sm" data-arh="0.45">🖥️ เหนือโต๊ะ</button><span id="arMarkN" class="muted"></span></div>
-    <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arMark" class="big">📍 ปักจุดขอบ</button><button id="arUndo">↩️ ลบล่าสุด</button><button id="arGo" class="big warm">🐟 ปล่อยปลา ▶</button></div>
+    <div class="arRow arMode"><button id="arModeManual" class="big on">📍 กำหนดพื้นที่เอง</button><button id="arModeFree" class="big">♾️ ไม่จำกัดพื้นที่</button></div>
+    <div id="arManual" style="display:flex;flex-direction:column;gap:8px">
+      <div class="muted"><b>📍 กำหนดพื้นที่เอง</b> เล็งวงกลมกลางจอไปที่ <b>มุมพื้น</b> หรือจุดที่ <b>พื้นชนกำแพง</b> แล้วกดปักหมุด ปักวนรอบห้องตามลำดับ (อย่างน้อย 3 มุม) ระบบจะลากเส้นเชื่อมหมุดเป็นขอบพื้นที่ให้เอง ไม่ต้องคำนวณอะไรเพิ่ม</div>
+      <div class="arRow"><span>🧍 ความสูงมือถือจากพื้น</span><input type="range" id="arH" min="0.2" max="1.8" step="0.05" value="1.4"><b id="arHV">1.40 ม.</b></div>
+      <div class="arRow"><button class="sm" data-arh="1.4">🧍 ยืน</button><button class="sm" data-arh="1.0">🪑 นั่ง</button><button class="sm" data-arh="0.45">🖥️ เหนือโต๊ะ</button></div>
+      <div class="arRow"><span>⬆️ เพดานสูง</span><input type="range" id="arC" min="0.5" max="5" step="0.1" value="2.6"><b id="arCV">2.6 ม.</b></div>
+      <div class="arRow"><span id="arMarkN" class="muted"></span></div>
+      <div class="arRow"><button id="arMark" class="big">📍 ปักหมุด</button><button id="arUndo">↩️ ลบล่าสุด</button><button id="arClear">🗑️ ล้างหมด</button></div>
+    </div>
+    <div id="arFreeNote" class="muted" style="display:none"><b>♾️ ไม่จำกัดพื้นที่</b> เดินดูปลาไปเรื่อย ๆ ได้ บ้านใหญ่แค่ไหนก็ได้ ปลาจะว่ายตามอยู่รอบตัวคุณ และว่ายทะลุสิ่งของได้ เพราะไม่มีการคำนวณสิ่งกีดขวาง <br>(เดินได้เต็มที่เมื่อเปิดด้วย Chrome บน Android แบบ AR จริง)</div>
+    <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arGo" class="big warm">🐟 ปล่อยปลา ▶</button></div>
   </div>
   <div id="arSwim" class="panel arBar">
+    <div class="arRow"><button id="arTouch" class="big">🖐️ โหมดสัมผัสปลา</button></div>
+    <div id="arHandBox" style="display:none;flex-direction:column;gap:6px">
+      <div class="arRow"><canvas id="arHandPrev" width="80" height="60" style="width:120px;height:90px;border-radius:8px;background:#000;display:none"></canvas><div id="arHandMsg" class="muted" style="flex:1;min-width:150px"></div></div>
+      <div class="arRow"><button id="arHandFlip" class="sm">⇅/↔ ปรับทิศภาพมือ</button></div>
+      <div class="arRow"><span>↔️ ระยะมือเสมือน</span><input type="range" id="arHandD" min="20" max="150" step="5" value="60"><b id="arHandDV">60 ซม.</b></div>
+    </div>
     <div class="arRow"><span>📏 ขนาดปลา</span><input type="range" id="arS" min="10" max="100" step="5" value="100"><b id="arSV">100% (ขนาดจริง)</b></div>
     <div class="arRow"><span>🐟 จำนวน</span><input type="range" id="arN" min="1" max="40" step="1" value="14"><b id="arNV"></b></div>
-    <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arRescan">🔎 สแกนห้องใหม่</button><button id="arAgain">🔄 สุ่มปลาชุดใหม่</button></div>
-    <div class="muted">แตะที่ตัวปลาเพื่อดูชื่อและขนาดจริง · ปลาไม่ถูกจำกัดด้วยสิ่งของจริง เว้นแต่ปักจุดขอบไว้</div>
+    <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arRescan">🔎 ตั้งพื้นที่ใหม่</button><button id="arAgain">🔄 สุ่มปลาชุดใหม่</button></div>
+    <div class="muted">แตะที่ตัวปลาเพื่อดูชื่อและขนาดจริง · ปลาว่ายทะลุของจริงได้ ยกเว้นขอบพื้นที่ที่คุณปักหมุดไว้</div>
   </div>
 </div>
 <div id="arLinkModal" class="modal"><div class="card" style="width:min(560px,95vw)">

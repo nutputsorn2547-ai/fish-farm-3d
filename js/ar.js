@@ -15,8 +15,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 export function initAR(D){            // D: { snapshot(), toast(html, _, ms), onEnter(), onExit(), cloud }
   const st = { active: false, phase: 'off', h: 1.4, scale: 1, count: 14, cam: false, gyro: false, yaw: 0, pitch: 0, lfov: 66, T: 0, frame: 0, build: 0, err: '', src: 'local',
-    marks: [], auto: [], planeT: 0, aimHit: null, cx: 0, cz: 0, vx: 0, vy: 1.4, vz: 0, fy: 0, cInit: false };
-  const xr = { supported: false, on: false, s: null, ref: null, hit: null, floor: true, err: '' };
+    marks: [], auto: [], planeT: 0, aimHit: null, cx: 0, cz: 0, vx: 0, vy: 1.4, vz: 0, fy: 0, cInit: false,
+    area: 'manual', ceilH: 2.6, touch: false, hd: .6 };   // area: 'manual' = you mark the floor corners · 'free' = no limit, walk anywhere
+  const xr = { supported: false, on: false, s: null, ref: null, hit: null, floor: true, err: '', view: null, bind: null, camOK: false };
   let xrReady = Promise.resolve(false);
   try { xrReady = (navigator.xr?.isSessionSupported?.('immersive-ar') ?? Promise.resolve(false)).then(v => (xr.supported = !!v)).catch(() => false); } catch {}
   let R = null, scene = null, cam = null, stream = null, fish = [], pool = [], nextIdx = 0, snap = null, ori = null, boundLine = null, reticle = null, lastT = 0;
@@ -61,8 +62,9 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   /* ---------- 🥽 real AR through WebXR (the browser shows the camera, tracks the phone and asks the permission) ---------- */
   async function startXR(){
     try {
-      const s = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor', 'hit-test', 'plane-detection', 'dom-overlay'], domOverlay: { root: $('arUI') } });
+      const s = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor', 'hit-test', 'camera-access', 'dom-overlay'], domOverlay: { root: $('arUI') } });
       const feats = s.enabledFeatures || [], floor = !feats.length || feats.includes('local-floor');
+      xr.camOK = feats.includes('camera-access'); xr.bind = null; hGL = null;
       R.xr.enabled = true; R.xr.setReferenceSpaceType(floor ? 'local-floor' : 'local'); await R.xr.setSession(s);
       xr.s = s; xr.ref = R.xr.getReferenceSpace(); xr.floor = floor; xr.on = true; xr.hit = null; st.cInit = false; st.fy = 0; lastT = performance.now();
       s.requestReferenceSpace('viewer').then(vs => s.requestHitTestSource ? s.requestHitTestSource({ space: vs }) : null).then(h => { xr.hit = h || null; }).catch(e => console.warn('hit-test', e));
@@ -83,14 +85,6 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function xrScan(f){
     if (xr.hit){ const p = f.getHitTestResults(xr.hit)[0]?.getPose(xr.ref);
       if (p){ const t = p.transform.position; st.aimHit = { x: t.x, y: t.y, z: t.z }; reticle.visible = true; reticle.position.set(t.x, t.y, t.z); } else { st.aimHit = null; reticle.visible = false; } }
-    const now = performance.now();
-    if (f.detectedPlanes && now - st.planeT > 700){   // phones that detect planes: the walls (vertical planes) are found without any tapping
-      st.planeT = now; const pts = [];
-      for (const pl of f.detectedPlanes){ if (pl.orientation !== 'vertical') continue; const pose = f.getPose(pl.planeSpace, xr.ref); if (!pose) continue; m4.fromArray(pose.transform.matrix);
-        for (const q of pl.polygon){ pv.set(q.x, q.y, q.z).applyMatrix4(m4); pts.push({ x: pv.x, z: pv.z }); } }
-      const step = Math.max(1, Math.ceil(pts.length/120)); st.auto = pts.filter((_, i) => i % step === 0);
-      if (st.phase === 'scan') drawMarks();
-    }
   }
 
   /* ---------- 📷 camera and 🧭 motion sensor (only if the page that frames the game ever allows them) ---------- */
@@ -114,12 +108,19 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     eu.set(o.beta*d, o.alpha*d, -o.gamma*d, 'YXZ'); qd.setFromEuler(eu); qd.multiply(q1); qd.multiply(q0.setFromAxisAngle(Z, -sa)); return qd; }
 
   /* ---------- 📍 room edge: no AI ---------- */
-  function limitR(az){   // free radius around the centre in direction az: blends the marked points / detected walls (nearer ones count more) with a default room
-    if (!st.marks.length && !st.auto.length) return DEF_R;
-    let sw = .12, sd = .12*DEF_R;
-    const add = m => { const dx = m.x - st.cx, dz = m.z - st.cz, d = Math.hypot(dx, dz); if (d < .3) return; let da = Math.abs(az - Math.atan2(dx, dz)); da = Math.min(da, TAU - da); const w = 1/(da*da + .04); sw += w; sd += w*clamp(d, .8, MAX_R); };
-    for (const m of st.marks) add(m); for (const m of st.auto) add(m);
-    return sd/sw;
+  const FREE_R = 5;
+  const polyOK = () => st.area === 'manual' && st.marks.length >= 3;
+  function polyCenter(){ let x = 0, z = 0; for (const m of st.marks){ x += m.x; z += m.z; } const n = st.marks.length || 1; return { x: x/n, z: z/n }; }
+  function limitR(az){   // free distance from the centre to the edge in direction az
+    if (st.area === 'free') return FREE_R;       // no limit: a roomy bubble that follows you
+    if (!polyOK()) return DEF_R;                 // nothing (or too few corners) marked yet
+    const dx = Math.sin(az), dz = Math.cos(az), P = st.marks, n = P.length; let best = Infinity;   // your marked corners, joined in the order you pinned them
+    for (let i = 0; i < n; i++){
+      const a = P[i], b = P[(i + 1) % n], ex = b.x - a.x, ez = b.z - a.z, den = dx*ez - dz*ex; if (Math.abs(den) < 1e-6) continue;
+      const ax = a.x - st.cx, bz = a.z - st.cz, t = (ax*ez - bz*ex)/den, u = (ax*dz - bz*dx)/den;
+      if (t > .05 && u >= 0 && u <= 1 && t < best) best = t;
+    }
+    return best === Infinity ? DEF_R : best;
   }
   const dir = new THREE.Vector3();
   function aim(){   // where the crosshair meets the floor (or the real surface, with WebXR): { x, z, d } or null
@@ -128,11 +129,23 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (down < .06) return null;
     const az = Math.atan2(dir.x, dir.z), d = clamp(st.h/Math.tan(down), .5, MAX_R); return { x: Math.sin(az)*d, z: Math.cos(az)*d, d };
   }
+  function makePin(n){   // a push-pin standing on the floor: red ball head, needle, and a flat ring so it reads from far away
+    const g = new THREE.Group(), red = new THREE.MeshBasicMaterial({ color: 0xff3d5a }), ring = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: .9 });
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.07, 20, 14), red); head.position.y = .26;
+    const needle = new THREE.Mesh(new THREE.ConeGeometry(.022, .2, 10).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xe8eef4 })); needle.position.y = .1;
+    const disc = new THREE.Mesh(new THREE.RingGeometry(.07, .13, 28).rotateX(-Math.PI/2), ring); disc.position.y = .02;
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(.07, 24).rotateX(-Math.PI/2), red); dot.position.y = .021;
+    g.add(head, needle, disc, dot);
+    const c = makeCanvas(64, 64), x = c.getContext('2d'); x.fillStyle = '#fff'; x.font = 'bold 46px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(n), 32, 34);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true })); sp.scale.set(.16, .16, 1); sp.position.y = .26; sp.renderOrder = 5; g.add(sp);
+    return g;
+  }
+  function clearMarks(){ for (const c of [...markG.children]) if (c !== boundLine){ markG.remove(c); disposeTree(c); } }
   function drawMarks(){
-    for (const c of [...markG.children]) if (c !== boundLine){ markG.remove(c); c.geometry.dispose(); c.material.dispose(); }
-    for (const m of st.marks){ const p = new THREE.Mesh(new THREE.CircleGeometry(.12, 20), new THREE.MeshBasicMaterial({ color: 0x5ee08a, side: THREE.DoubleSide })); p.rotation.x = -Math.PI/2; p.position.set(m.x, .03, m.z); markG.add(p); }
-    boundLine.visible = st.marks.length + st.auto.length > 0;
-    if (boundLine.visible){ const a = boundLine.geometry.attributes.position; for (let i = 0; i < 96; i++){ const az = i/96*TAU, r = limitR(az); a.setXYZ(i, st.cx + Math.sin(az)*r, .02, st.cz + Math.cos(az)*r); } a.needsUpdate = true; }
+    clearMarks();
+    if (st.area === 'manual') st.marks.forEach((m, i) => { const p = makePin(i + 1); p.position.set(m.x, 0, m.z); markG.add(p); });
+    const n = st.marks.length; boundLine.visible = st.area === 'manual' && n >= 2;
+    if (boundLine.visible){ const a = boundLine.geometry.attributes.position; for (let i = 0; i < 96; i++){ const m = st.marks[Math.min(n - 1, i)]; a.setXYZ(i, m.x, .03, m.z); } a.needsUpdate = true; }   // the outline through your pins (closed once there are 3)
   }
 
   /* ---------- 🐟 the fish ---------- */
@@ -142,7 +155,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     for (let i = 0; out.length < list.length; i++) for (const l of lists) if (l[i]) out.push(l[i]);
     return out;
   }
-  const ceil = () => (xr.on ? Math.max(1.6, st.vy - st.fy) : st.h) + .9;
+  const ceil = () => st.area === 'free' ? (xr.on ? Math.max(1.6, st.vy - st.fy) : st.h) + .9 : st.ceilH;
   async function addFish(rec, idx, my){
     let fd = snap.designs[rec.d]?.fd;
     if (!fd && st.src === 'cloud'){ try { fd = await D.cloud.design(rec.d); } catch (e){ console.warn(e); } }
@@ -151,7 +164,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const s0 = clamp(rec.len, .06, MAXLEN), grp = new THREE.Group(); grp.rotation.order = 'YZX'; grp.add(m.g);
     for (const ms of m.ms) ms.userData.ar = rec;
     const az = rand(0, TAU), r = rand(1 + s0*.8, Math.max(1.6 + s0*.8, limitR(az) - .3));
-    const a = { rec, m, grp, pi: idx, s0, disp: s0*st.scale, pos: new THREE.Vector3(st.cx + Math.sin(az)*r, rand(.2, ceil()), st.cz + Math.cos(az)*r), vel: new THREE.Vector3(rand(-.3, .3), 0, rand(-.3, .3)), tgt: new THREE.Vector3(), tT: 0, yaw: rand(0, 6), pitch: 0, bend: 0, ph: rand(0, 6), fph: rand(0, 6), way: Math.random() < .5 ? -1 : 1 };
+    const a = { rec, m, grp, pi: idx, s0, disp: s0*st.scale, pos: new THREE.Vector3(st.cx + Math.sin(az)*r, rand(.2, ceil()), st.cz + Math.cos(az)*r), vel: new THREE.Vector3(rand(-.3, .3), 0, rand(-.3, .3)), tgt: new THREE.Vector3(), tT: 0, yaw: rand(0, 6), pitch: 0, bend: 0, ph: rand(0, 6), fph: rand(0, 6), way: Math.random() < .5 ? -1 : 1, sq: 0, sqSide: 0 };
     grp.scale.setScalar(a.disp); grp.position.copy(a.pos); fg.add(grp); fish.push(a); return true;
   }
   function removeFish(a){ fg.remove(a.grp); disposeTree(a.grp); }
@@ -192,20 +205,143 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       const sp = SPD[a.rec.role]*(.7 + .4*Math.sqrt(s)); a.tT -= dt;
       if (a.tT < 0 || a.pos.distanceTo(a.tgt) < .3 + s*.4) pickTarget(a);
       des.subVectors(a.tgt, a.pos).normalize().multiplyScalar(sp);
+      if (st.touch && hand.has) touchFish(a, s, dt);
       v3.set(a.pos.x - st.vx, a.pos.y - vy, a.pos.z - st.vz); const dc = v3.length(), minD = .5 + s*.7;   // never swim into the viewer
       if (dc < minD){ v3.normalize(); des.addScaledVector(v3, 1.2 + 2.2*(1 - dc/minD)); if (dc < minD*.6) a.pos.set(st.vx, vy, st.vz).addScaledVector(v3, minD*.6); }
       a.vel.lerp(des, Math.min(1, dt*.9)); a.pos.addScaledVector(a.vel, dt);
       const dx = a.pos.x - st.cx, dz = a.pos.z - st.cz, r = Math.hypot(dx, dz), L = Math.max(.7, limitR(Math.atan2(dx, dz)) - .1 - s*.3);   // stay inside the room
-      if (r > L){ const k = L/r; a.pos.x = st.cx + dx*k; a.pos.z = st.cz + dz*k; }
+      if (r > L){
+        if (st.area === 'free'){ a.vel.x -= dx/r*dt*2.5; a.vel.z -= dz/r*dt*2.5; if (r > L + 4){ const k = (L + 4)/r; a.pos.x = st.cx + dx*k; a.pos.z = st.cz + dz*k; } }   // no wall: a gentle pull back toward you
+        else { const k = L/r; a.pos.x = st.cx + dx*k; a.pos.z = st.cz + dz*k; }
+      }
       a.pos.y = clamp(a.pos.y, Math.max(.08, s*.2), Math.max(.4, ceil()));
+      if (a.sq > 0) a.sq = Math.max(0, a.sq - dt*1.1);
       const hs = Math.hypot(a.vel.x, a.vel.z), spd = a.vel.length(); let yr = 0;
       if (hs > .03){ let d = Math.atan2(-a.vel.z, a.vel.x) - a.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); const t = d*Math.min(1, dt*2.5); a.yaw += t; yr = t/Math.max(dt, 1e-3); }
       a.pitch = lerp(a.pitch, clamp(Math.atan2(a.vel.y, hs + .2), -.6, .6), Math.min(1, dt*2)); a.bend = lerp(a.bend, clamp(-yr*.15, -.35, .35), Math.min(1, dt*4));
-      const rel = Math.min(8, spd/Math.max(.25, s));
-      a.ph += dt*(2.2 + rel*2.5)/Math.max(.5, Math.sqrt(s))*2.4; a.fph += dt*(3 + spd);
+      const rel = Math.min(8, spd/Math.max(.25, s)), q = a.sq > 0 ? Math.min(1, a.sq) : 0;
+      a.ph += dt*((2.2 + rel*2.5)/Math.max(.5, Math.sqrt(s))*2.4 + q*16); a.fph += dt*(3 + spd + q*10);   // a touched fish thrashes faster
       a.grp.position.copy(a.pos); a.grp.rotation.set(0, a.yaw, a.pitch);
       if (dc > 9 && (st.frame + a.pi) % 2) continue;   // far away: wiggle less often
-      deformRig(a.m.rig, a.ph, a.fph, .05 + Math.min(.08, rel*.06), a.bend);
+      deformRig(a.m.rig, a.ph, a.fph, .05 + Math.min(.08, rel*.06) + q*.1, clamp(a.bend + a.sqSide*q*.55, -.8, .8));   // and curls its body away from the side that was touched
+    }
+  }
+
+  /* ---------- 🖐️ touch the fish: no AI ----------
+     Real hand: skin-colour pixels (YCbCr range) of a tiny 80x60 camera picture -> biggest blob = your hand; its distance comes from how big it looks.
+     The picture comes from the live camera video, or from WebXR "camera-access". If neither exists the hand is a ball in the middle of the screen. */
+  const HW = 80, HH = 60, hand = { has: false, lost: 0, pos: new THREE.Vector3(), r: .09, src: 'virtual', flipY: false, flipX: false, buf: new Uint8Array(HW*HH*4), px: new Uint8ClampedArray(HW*HH*4), err: '' };
+  let hGL = null, hMesh = null, hCtx = null, hPrev = null;
+  const hc = makeCanvas(HW, HH);
+  const rayO = new THREE.Vector3(), rayD = new THREE.Vector3();
+  function viewRay(nx, ny){   // a ray out of the camera through screen point (nx, ny) in -1..1
+    if (xr.on && xr.view){ const v = xr.view; rayO.copy(v.p); rayD.set(nx, ny, 1).applyMatrix4(v.inv).normalize().applyQuaternion(v.q); }
+    else { cam.updateMatrixWorld(); rayO.copy(cam.position); rayD.set(nx, ny, .5).unproject(cam).sub(cam.position).normalize(); }
+  }
+  function ensureHandMesh(){
+    if (hMesh) return; hMesh = new THREE.Group();
+    const s = new THREE.Mesh(new THREE.SphereGeometry(hand.r, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffc9a0, transparent: true, opacity: .5, depthWrite: false }));
+    const w = new THREE.Mesh(new THREE.SphereGeometry(hand.r*1.02, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: .45 }));
+    hMesh.add(s, w); hMesh.visible = false; scene.add(hMesh);
+  }
+  function skinBlob(px){
+    const N = HW*HH, m = new Uint8Array(N), lab = new Int16Array(N), stack = []; let best = null, id = 0;
+    for (let i = 0; i < N; i++){ const r = px[i*4], g = px[i*4 + 1], b = px[i*4 + 2], y = .299*r + .587*g + .114*b, cb = 128 - .1687*r - .3313*g + .5*b, cr = 128 + .5*r - .4187*g - .0813*b;
+      m[i] = y > 45 && cb > 77 && cb < 127 && cr > 133 && cr < 173 ? 1 : 0; }
+    for (let s = 0; s < N; s++){
+      if (!m[s] || lab[s]) continue; id++; let n = 0, sx = 0, sy = 0; stack.length = 0; stack.push(s); lab[s] = id;
+      while (stack.length){ const p = stack.pop(), x = p % HW, yy = (p/HW) | 0; n++; sx += x; sy += yy;
+        if (x > 0 && m[p - 1] && !lab[p - 1]){ lab[p - 1] = id; stack.push(p - 1); }
+        if (x < HW - 1 && m[p + 1] && !lab[p + 1]){ lab[p + 1] = id; stack.push(p + 1); }
+        if (yy > 0 && m[p - HW] && !lab[p - HW]){ lab[p - HW] = id; stack.push(p - HW); }
+        if (yy < HH - 1 && m[p + HW] && !lab[p + HW]){ lab[p + HW] = id; stack.push(p + HW); } }
+      if (!best || n > best.n) best = { n, id, u: (sx/n + .5)/HW, v: (sy/n + .5)/HH };
+    }
+    return { best: best && best.n >= 45 && best.n <= N*.6 ? best : null, lab, bestAny: best };
+  }
+  function showPrev(blob){
+    if (!hPrev) hPrev = $('arHandPrev'); if (!hPrev) return; const x = hPrev.getContext('2d'), im = x.createImageData(HW, HH), id = blob.best?.id;
+    for (let i = 0; i < HW*HH; i++){ const o = i*4, on = id && blob.lab[i] === id; im.data[o] = on ? 80 : hand.px[o]*.5; im.data[o + 1] = on ? 255 : hand.px[o + 1]*.5; im.data[o + 2] = on ? 120 : hand.px[o + 2]*.5; im.data[o + 3] = 255; }
+    x.putImageData(im, 0, 0);
+  }
+  function orient(src, bottomUp){   // put the 80x60 picture upright, whichever way it arrived
+    const fy = bottomUp !== hand.flipY, fx = hand.flipX;
+    for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++){ const sy = fy ? HH - 1 - y : y, sx = fx ? HW - 1 - x : x, s = (sy*HW + sx)*4, d = (y*HW + x)*4; hand.px[d] = src[s]; hand.px[d + 1] = src[s + 1]; hand.px[d + 2] = src[s + 2]; hand.px[d + 3] = 255; }
+  }
+  function handFromBlob(blob, tanH){
+    if (!blob.best){ hand.lost++; if (hand.lost > 6) hand.has = false; return; }
+    hand.lost = 0; const b = blob.best, d = clamp(.11/(Math.sqrt(b.n)/HW*2*tanH), .25, 1.4);   // a hand is about 11 cm across: the smaller it looks, the farther it is
+    viewRay(b.u*2 - 1, 1 - b.v*2); const p = rayO.clone().addScaledVector(rayD, d);
+    if (!hand.has){ hand.pos.copy(p); hand.has = true; } else hand.pos.lerp(p, .55);
+  }
+  function readVideoHand(){
+    if (!st.cam || !video.videoWidth) return false;
+    if (!hCtx) hCtx = hc.getContext('2d', { willReadFrequently: true });
+    const vw = video.videoWidth, vh = video.videoHeight, sa = innerWidth/innerHeight, va = vw/vh; let sx = 0, sy = 0, sw = vw, sh = vh;   // the part of the video that is on screen
+    if (va > sa){ sw = vh*sa; sx = (vw - sw)/2; } else { sh = vw/sa; sy = (vh - sh)/2; }
+    hCtx.drawImage(video, sx, sy, sw, sh, 0, 0, HW, HH); orient(hCtx.getImageData(0, 0, HW, HH).data, false);
+    const blob = skinBlob(hand.px); showPrev(blob); handFromBlob(blob, Math.tan(cam.fov*Math.PI/360)*cam.aspect); return true;
+  }
+  const XVS = '#version 300 es\nout vec2 uv; void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); uv = p; gl_Position = vec4(p*2.-1., 0., 1.); }';
+  const XFS = '#version 300 es\nprecision mediump float; uniform sampler2D t; in vec2 uv; out vec4 o; void main(){ o = vec4(texture(t, uv).rgb, 1.); }';
+  function readXRHand(){   // WebXR camera-access: draw the camera image small into our own buffer and read it back
+    const v = xr.lastV; if (!xr.camOK || !v?.camera || typeof XRWebGLBinding === 'undefined') return false;
+    const gl = R.getContext(); if (!gl.createVertexArray) return false;
+    if (!xr.bind) xr.bind = new XRWebGLBinding(xr.s, gl);
+    const tex = xr.bind.getCameraImage(v.camera); if (!tex) return false;
+    if (!hGL){
+      const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); return o; }, p = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, XVS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, XFS)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('shader');
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, HW, HH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      const sm = gl.createSampler(); gl.samplerParameteri(sm, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.samplerParameteri(sm, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.samplerParameteri(sm, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.samplerParameteri(sm, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      hGL = { p, fb, sm, vao: gl.createVertexArray(), loc: gl.getUniformLocation(p, 't') };
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, hGL.fb); gl.viewport(0, 0, HW, HH); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.useProgram(hGL.p); gl.bindVertexArray(hGL.vao); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.bindSampler(0, hGL.sm); gl.uniform1i(hGL.loc, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, HW, HH, gl.RGBA, gl.UNSIGNED_BYTE, hand.buf);
+    gl.bindSampler(0, null); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); R.resetState();   // give the GL state back to three.js
+    orient(hand.buf, true); const blob = skinBlob(hand.px); showPrev(blob); handFromBlob(blob, xr.view ? xr.view.tanH : .8); return true;
+  }
+  function updateHand(){
+    if (!st.touch) return; ensureHandMesh();
+    const real = st.frame % 4 === 0;
+    if (hand.src === 'video'){ if (real && !readVideoHand()) setHandSrc('virtual'); }
+    if (hand.src === 'virtual'){ viewRay(0, 0); hand.pos.copy(rayO).addScaledVector(rayD, st.hd); hand.has = true; }
+    hMesh.visible = hand.has && st.phase === 'swim'; if (hMesh.visible) hMesh.position.copy(hand.pos);
+    if (real) setHandMsg();
+  }
+  function setHandSrc(s){
+    hand.src = s; hand.has = s === 'virtual'; hand.lost = 0;
+    $('arHandPrev').style.display = s === 'virtual' ? 'none' : 'block'; $('arHandD').parentElement.style.display = s === 'virtual' ? 'flex' : 'none'; $('arHandFlip').style.display = s === 'virtual' ? 'none' : '';
+    setHandMsg();
+  }
+  function setHandMsg(){
+    const h = hand.src === 'virtual' ? 'v' : hand.has ? 'y' : 'n'; if (hand.m === h) return; hand.m = h;
+    $('arHandMsg').innerHTML = hand.src === 'virtual'
+      ? '🖐️ <b>มือเสมือน</b> = ลูกบอลสีเนื้อกลางจอ (หน้านี้ไม่อนุญาตให้อ่านภาพกล้องเพื่อจับมือจริง) ขยับมือถือให้ลูกบอลไปโดนปลา ปรับระยะด้วยแถบด้านล่าง'
+      : hand.has ? '🖐️ จับมือได้แล้ว · ชูมือกลางภาพแล้วแตะปลา (ถ้ามือไม่ตรงกับช่องสีเขียว กด ⇅/↔ ปรับทิศ)' : '🖐️ ยังไม่เห็นมือ · ชูมือเปล่า ๆ ให้กล้องเห็นชัด ในที่สว่าง ไม่ใส่ถุงมือ';
+  }
+  function setTouch(on){
+    st.touch = on; $('arTouch').classList.toggle('on', on); $('arHandBox').style.display = on ? 'flex' : 'none'; $('arTouch').textContent = on ? '🖐️ โหมดสัมผัส: เปิด' : '🖐️ โหมดสัมผัสปลา';
+    if (!on){ hand.has = false; if (hMesh) hMesh.visible = false; return; }
+    ensureHandMesh(); setHandSrc(xr.on && xr.camOK ? 'xrcam' : st.cam && !xr.on ? 'video' : 'virtual');
+  }
+  const fwd = new THREE.Vector3(), cp = new THREE.Vector3(), away = new THREE.Vector3();
+  function touchFish(a, s, dt){   // the hand is a solid ball: the fish swims round it, and if it is really touched it thrashes
+    const cy = Math.cos(a.pitch); fwd.set(Math.cos(a.yaw)*cy, Math.sin(a.pitch), -Math.sin(a.yaw)*cy);
+    const bodyR = Math.max(.035, s*.14), rr = bodyR + hand.r; let hit = null, dmin = Infinity, kmin = 0;
+    for (const k of [-.4, -.2, 0, .2, .4]){ cp.copy(a.pos).addScaledVector(fwd, k*s); const dd = cp.distanceTo(hand.pos); if (dd < dmin){ dmin = dd; kmin = k; hit = cp.clone(); } }
+    const near = rr + .22 + s*.25;
+    if (dmin > near) return;
+    away.subVectors(hit, hand.pos); if (away.lengthSq() < 1e-6) away.set(rand(-1, 1), .3, rand(-1, 1)); away.normalize();
+    des.addScaledVector(away, 1.6*(1 - (dmin - rr)/(near - rr)));   // swim around it
+    if (dmin < rr){   // contact
+      a.pos.addScaledVector(away, (rr - dmin)*.9);   // can't pass through
+      a.vel.addScaledVector(away, 1.6 + 1.2*s); a.sq = 1;
+      const lx = -Math.sin(a.yaw), lz = -Math.cos(a.yaw), rel = hand.pos.x - a.pos.x, relz = hand.pos.z - a.pos.z;
+      a.sqSide = (lx*rel + lz*relz) >= 0 ? 1 : -1;   // which side of the body the hand is on: the body curls away from it
+      a.sqK = kmin;
     }
   }
 
@@ -243,25 +379,38 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function setMsg(extra){ $('arMsg').textContent = extra || msgBase; }
   function setPhase(p){
     st.phase = p; fg.visible = p === 'swim'; markG.visible = p === 'scan'; if (reticle) reticle.visible = reticle.visible && p === 'scan';
-    $('arScan').style.display = p === 'scan' ? 'flex' : 'none'; $('arSwim').style.display = p === 'swim' ? 'flex' : 'none'; $('arCross').style.display = p === 'scan' ? 'block' : 'none';
-    $('arAim').style.display = p === 'scan' ? 'block' : 'none';
+    $('arScan').style.display = p === 'scan' ? 'flex' : 'none'; $('arSwim').style.display = p === 'swim' ? 'flex' : 'none';
+    $('arCross').style.display = $('arAim').style.display = p === 'scan' && st.area === 'manual' ? 'block' : 'none';
+    if (p !== 'swim' && st.touch) setTouch(false);
     $('arPerm').style.display = p === 'perm' ? 'flex' : 'none';
     for (const b of document.querySelectorAll('.arPhotoBtn')) b.style.display = st.cam || xr.on ? 'none' : '';   // no live camera: offer photos of the room instead
     if (p === 'scan') drawMarks();
     $('arStep').textContent = p === 'scan' ? 'ขั้นที่ 2/3 · สแกนห้อง' : p === 'swim' ? 'ขั้นที่ 3/3 · ปลาว่ายทั่วห้อง' : '';
   }
-  function markCount(){ $('arMarkN').textContent = st.marks.length + st.auto.length ? `ปักแล้ว ${st.marks.length} จุด${st.auto.length ? ` · จับผนังได้ ${st.auto.length} จุด` : ''}` : 'ยังไม่ปักจุด (ปลาจะว่ายทะลุทุกอย่าง)'; }
+  function markCount(){ const n = st.marks.length; $('arMarkN').textContent = !n ? 'ยังไม่ปักหมุด (ปลาจะว่ายในพื้นที่มาตรฐานรัศมี 4.5 ม. และทะลุของได้)' : n < 3 ? `ปักแล้ว ${n} หมุด · ต้องมีอย่างน้อย 3 มุมเพื่อปิดพื้นที่` : `ปักแล้ว ${n} หมุด ✅ พื้นที่ปิดแล้ว (เพิ่มมุมได้อีก)`; }
+  function setArea(a){
+    st.area = a; $('arModeManual').classList.toggle('on', a === 'manual'); $('arModeFree').classList.toggle('on', a === 'free');
+    $('arManual').style.display = a === 'manual' ? 'flex' : 'none'; $('arFreeNote').style.display = a === 'free' ? 'block' : 'none';
+    $('arCross').style.display = $('arAim').style.display = st.phase === 'scan' && a === 'manual' ? 'block' : 'none';
+    drawMarks(); markCount();
+  }
+  $('arModeManual').onclick = () => setArea('manual'); $('arModeFree').onclick = () => setArea('free');
+  $('arC').oninput = e => { st.ceilH = +e.target.value; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.'; };
+  $('arTouch').onclick = () => setTouch(!st.touch);
+  $('arHandFlip').onclick = () => { if (!hand.flipY && !hand.flipX) hand.flipY = true; else if (hand.flipY && !hand.flipX) hand.flipX = true; else if (hand.flipY) hand.flipY = false; else { hand.flipX = false; } };   // cycles: normal → ⇅ → ⇅+↔ → ↔
+  $('arHandD').oninput = e => { st.hd = +e.target.value/100; $('arHandDV').textContent = Math.round(st.hd*100) + ' ซม.'; };
   $('arH').oninput = e => { st.h = +e.target.value; $('arHV').textContent = st.h.toFixed(2) + ' ม.'; };
   for (const b of document.querySelectorAll('[data-arh]')) b.onclick = () => { st.h = +b.dataset.arh; $('arH').value = st.h; $('arHV').textContent = st.h.toFixed(2) + ' ม.'; };
-  $('arMark').onclick = () => { const m = aim(); if (!m) return D.toast(xr.on ? 'เล็งไปที่พื้นผิวจริงก่อน (จนเห็นวงกลมสีฟ้า) แล้วกดปัก' : 'เล็งต่ำลงไปที่พื้นก่อน (จุดที่พื้นชนผนังหรือขาเฟอร์นิเจอร์)'); st.marks.push({ x: m.x, z: m.z }); drawMarks(); markCount(); D.toast(`📍 ปักจุดที่ห่างประมาณ ${m.d.toFixed(1)} ม.`, null, 1800); };
+  $('arMark').onclick = () => { const m = aim(); if (!m) return D.toast(xr.on ? 'เล็งไปที่พื้นผิวจริงก่อน (จนเห็นวงกลมสีฟ้า) แล้วกดปัก' : 'เล็งต่ำลงไปที่พื้นก่อน (มุมห้อง หรือจุดที่พื้นชนกำแพง)'); st.marks.push({ x: m.x, z: m.z }); drawMarks(); markCount(); D.toast(`📍 ปักหมุดที่ ${st.marks.length} (ห่างประมาณ ${m.d.toFixed(1)} ม.)`, null, 1800); };
   $('arUndo').onclick = () => { st.marks.pop(); drawMarks(); markCount(); };
-  $('arGo').onclick = () => { setPhase('swim'); D.toast(st.marks.length + st.auto.length ? `🐟 ปลาว่ายอยู่ในห้องที่สแกนไว้` : '🐟 ปล่อยปลาแล้ว ไม่ได้สแกน ปลาจะว่ายทะลุทุกอย่างได้', null, 4000); };
+  $('arClear').onclick = () => { st.marks = []; drawMarks(); markCount(); };
+  $('arGo').onclick = () => { setPhase('swim'); D.toast(st.area === 'free' ? '♾️ ไม่จำกัดพื้นที่: เดินดูปลาได้เรื่อย ๆ ปลาว่ายทะลุของได้' : polyOK() ? `🐟 ปลาว่ายอยู่ในพื้นที่ที่คุณกำหนด (${st.marks.length} มุม)` : '🐟 ปล่อยปลาแล้ว (ยังปักไม่ครบ 3 มุม จึงใช้พื้นที่มาตรฐาน)', null, 4000); };
   $('arRescan').onclick = () => { st.auto = []; setPhase('scan'); markCount(); };
   $('arAgain').onclick = () => populate();
   $('arS').oninput = e => { st.scale = +e.target.value/100; $('arSV').textContent = e.target.value + '%' + (+e.target.value === 100 ? ' (ขนาดจริง)' : ''); };
   $('arN').oninput = e => { st.count = +e.target.value; $('arNV').textContent = st.count + ' ตัว'; fill(st.build); };
   $('arX').onclick = () => leave();
-  $('arS').value = Math.round(st.scale*100);
+  $('arS').value = Math.round(st.scale*100); $('arC').value = st.ceilH; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.';
 
   /* ---------- enter · frame · exit ---------- */
   async function enter(src = 'local'){
@@ -284,7 +433,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (!g) setTimeout(() => D.toast('ไม่มีเซ็นเซอร์หมุนในหน้านี้ ลากนิ้วเพื่อหันมองแทน', null, 5000), 600);
     if (c) proceed(); else showPerm(pol);
   }
-  function proceed(){ msgBase = `${camText()}${xr.on ? '' : ` · ${st.gyro ? '🧭 หมุนตามมือถือ' : '👆 ลากนิ้วเพื่อหันมอง'}`}`; setPhase('scan'); setMsg(); markCount(); }
+  function proceed(){ msgBase = `${camText()}${xr.on ? '' : ` · ${st.gyro ? '🧭 หมุนตามมือถือ' : '👆 ลากนิ้วเพื่อหันมอง'}`}`; setPhase('scan'); setMsg(); setArea(st.area); }
 
   /* ---------- explaining why there is no camera ---------- */
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent);
@@ -330,18 +479,24 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     st.T += dt; st.frame++;
     if (xr.on){
       const vp = xf.getViewerPose(xr.ref);
-      if (vp){ const p = vp.transform.position; st.vx = p.x; st.vy = p.y; st.vz = p.z; if (!st.cInit){ st.cInit = true; st.cx = p.x; st.cz = p.z; if (!xr.floor) st.fy = p.y - st.h; } }
-      st.cx = lerp(st.cx, st.vx, Math.min(1, dt*.15)); st.cz = lerp(st.cz, st.vz, Math.min(1, dt*.15));   // the room's centre follows you slowly as you walk
+      if (vp){ const p = vp.transform.position; st.vx = p.x; st.vy = p.y; st.vz = p.z; if (!st.cInit){ st.cInit = true; st.cx = p.x; st.cz = p.z; if (!xr.floor) st.fy = p.y - st.h; }
+        const v = vp.views[0]; xr.lastV = v; if (v){ const o = v.transform.orientation, vv = xr.view || (xr.view = { inv: new THREE.Matrix4(), p: new THREE.Vector3(), q: new THREE.Quaternion(), tanH: .8 });
+          vv.inv.fromArray(v.projectionMatrix).invert(); vv.p.set(p.x, p.y, p.z); vv.q.set(o.x, o.y, o.z, o.w); vv.tanH = 1/v.projectionMatrix[0]; vv.p.set(v.transform.position.x, v.transform.position.y, v.transform.position.z); } }
+      if (st.area === 'free'){ const k = Math.min(1, dt*.6); st.cx = lerp(st.cx, st.vx, k); st.cz = lerp(st.cz, st.vz, k); }   // no limit: the fish's area travels with you
+      else if (polyOK()){ const c = polyCenter(); st.cx = c.x; st.cz = c.z; }
+      else { st.cx = lerp(st.cx, st.vx, Math.min(1, dt*.15)); st.cz = lerp(st.cz, st.vz, Math.min(1, dt*.15)); }
       fg.position.y = markG.position.y = st.fy;
       if (st.phase === 'scan') xrScan(xf);
     } else {
-      st.vx = 0; st.vy = st.h; st.vz = 0; st.cx = st.cz = 0; st.fy = 0;
+      st.vx = 0; st.vy = st.h; st.vz = 0; st.fy = 0;
+      if (polyOK()){ const c = polyCenter(); st.cx = c.x; st.cz = c.z; } else st.cx = st.cz = 0;
       cam.position.set(0, st.h, 0);
       if (st.gyro && ori) cam.quaternion.copy(deviceQuat(ori)); else cam.rotation.set(st.pitch, st.yaw, 0, 'YXZ');
     }
     if (st.phase === 'scan'){ const m = aim(); $('arAim').textContent = m ? `เล็งที่${xr.on ? 'พื้นผิว' : 'พื้น'}ห่างประมาณ ${m.d.toFixed(1)} ม.` : xr.on ? '🔎 ขยับมือถือช้า ๆ ให้เห็นพื้นหรือผนังจนมีวงกลมสีฟ้าขึ้น' : '⬇️ ก้มกล้องลงเล็งที่พื้น (ตรงที่พื้นชนผนัง/ขาเฟอร์นิเจอร์)'; if (xr.on && st.frame % 30 === 0) markCount(); }
-    if (st.phase === 'swim') swim(Math.min(dt, .05));
+    if (st.phase === 'swim'){ updateHand(); swim(Math.min(dt, .05)); } else if (hMesh) hMesh.visible = false;
     R.render(scene, cam);
+    if (xr.on && st.touch && hand.src === 'xrcam' && st.phase === 'swim' && st.frame % 4 === 0){ try { readXRHand(); } catch (e){ console.warn('hand', e); setHandSrc('virtual'); } }   // read the camera after drawing, so three.js state is never disturbed mid-frame
   }
   function leave(){ if (xr.s){ try { xr.s.end(); } catch { exit(); } } else exit(); }
   function exit(){
@@ -349,7 +504,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const s = xr.s; if (s){ try { s.removeEventListener('end', onXREnd); s.end(); } catch {} } xrCleanup();
     removeEventListener('deviceorientation', onOri); ori = null; st.gyro = false; stopCam(); clearFish(); pool = []; snap = null;
     for (const c of [...photoG.children]){ photoG.remove(c); c.geometry.dispose(); c.material.map?.dispose(); c.material.dispose(); }
-    if (R){ for (const c of [...markG.children]) if (c !== boundLine){ markG.remove(c); c.geometry.dispose(); c.material.dispose(); } if (!xr.on) R.clear(); }
+    setTouch(false); if (R){ clearMarks(); if (!xr.on) R.clear(); }
     D.cloud.setAr(false); D.onExit();
   }
 
