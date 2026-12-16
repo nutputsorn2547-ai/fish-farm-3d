@@ -15,7 +15,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 export function initAR(D){            // D: { snapshot(), toast(html, _, ms), onEnter(), onExit() }
   const st = { active: false, phase: 'off', h: 1.4, scale: 1, count: 14, cam: false, gyro: false, yaw: 0, pitch: 0, lfov: 66, T: 0, marks: [], build: 0, err: '', src: 'local' };   // src: 'local' = this device's sea · 'cloud' = the fish the computer sent
   let R = null, scene = null, cam = null, stream = null, fish = [], pool = [], nextIdx = 0, snap = null, ori = null, boundLine = null;
-  const video = $('arVideo'), canvas = $('arCanvas'), fg = new THREE.Group(), markG = new THREE.Group();
+  const video = $('arVideo'), canvas = $('arCanvas'), fg = new THREE.Group(), markG = new THREE.Group(), photoG = new THREE.Group();
 
   /* ---------- 3D set-up (own renderer: the main one has no transparent background) ---------- */
   function ensureGL(){
@@ -23,7 +23,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     R = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true }); R.setClearColor(0x000000, 0);
     scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(60, 1, .03, 80); cam.rotation.order = 'YXZ';
     scene.add(new THREE.HemisphereLight(0xffffff, 0x9fb4c4, 1.25)); const sun = new THREE.DirectionalLight(0xffffff, 1.1); sun.position.set(2, 5, 3); scene.add(sun);
-    scene.add(fg, markG);
+    scene.add(fg, markG, photoG);
     const pts = Array.from({ length: 96 }, () => new THREE.Vector3());
     boundLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x5fe0ff })); boundLine.frustumCulled = false; boundLine.visible = false; markG.add(boundLine);
   }
@@ -195,6 +195,8 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     st.phase = p; fg.visible = p === 'swim'; markG.visible = p === 'scan';
     $('arScan').style.display = p === 'scan' ? 'flex' : 'none'; $('arSwim').style.display = p === 'swim' ? 'flex' : 'none'; $('arCross').style.display = p === 'scan' ? 'block' : 'none';
     $('arAim').style.display = p === 'scan' ? 'block' : 'none';
+    $('arPerm').style.display = p === 'perm' ? 'flex' : 'none';
+    for (const b of document.querySelectorAll('.arPhotoBtn')) b.style.display = st.cam ? 'none' : '';   // no live camera: offer photos of the room instead
     if (p === 'scan') drawMarks();
     $('arStep').textContent = p === 'scan' ? 'ขั้นที่ 2/3 · สแกนห้อง' : p === 'swim' ? 'ขั้นที่ 3/3 · ปลาว่ายทั่วห้อง' : '';
   }
@@ -219,11 +221,52 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const [g, c] = await Promise.all([startGyro(), startCam()]);   // (the sensor permission must be asked straight from the tap on iPhone)
     if (!st.active) { stopCam(); return; }
     st.gyro = g; document.body.classList.toggle('arnocam', !c); updateFov();
-    msgBase = `${camText()} · ${g ? '🧭 หมุนตามมือถือ' : '👆 ลากนิ้วเพื่อหันมอง'}`;
-    if (!c) D.toast(`⚠️ ${camError()} · ยังดูปลาว่ายรอบตัวบนฉากน้ำได้`, null, 9000);
+    populate();   // the fish get ready while the permission question is answered
+    if (!c) showPerm();
     if (!g) setTimeout(() => D.toast('ไม่ได้รับการหมุนจากเซ็นเซอร์ ใช้นิ้วลากเพื่อหันมองแทน', null, 5000), 600);
-    setPhase('scan'); setMsg(); populate();
+    if (c) proceed();
   }
+  function proceed(){ msgBase = `${camText()} · ${st.gyro ? '🧭 หมุนตามมือถือ' : '👆 ลากนิ้วเพื่อหันมอง'}`; setPhase('scan'); setMsg(); }
+
+  /* ---------- 📷 asking for the camera, step by step ---------- */
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent);
+  async function camDiag(){
+    const out = {};
+    try { const fp = document.featurePolicy || document.permissionsPolicy; if (fp?.allowsFeature && !fp.allowsFeature('camera')) out.frame = true; } catch {}   // the page that frames the game may forbid the camera
+    try { out.perm = (await navigator.permissions?.query({ name: 'camera' }))?.state; } catch {}
+    return out;
+  }
+  function permText(d){
+    const how = ios ? 'ตั้งค่า (Settings) > Safari > กล้อง = ถาม/อนุญาต (ถ้าเปิดในแอป Claude: ตั้งค่า > Claude > กล้อง)' : 'แตะไอคอนกุญแจข้างช่องที่อยู่เว็บ > สิทธิ์ > กล้อง = อนุญาต (ถ้าเปิดในแอป Claude: ตั้งค่าแอป > Claude > สิทธิ์ > กล้อง)';
+    if (d.frame) return '<b>⚠️ กรอบที่แสดงเกมนี้ไม่อนุญาตให้ใช้กล้อง</b> เบราว์เซอร์จึงไม่เด้งถามสิทธิ์ แก้จากฝั่งเกมไม่ได้<br>ใช้ <b>📸 ถ่ายรูปห้องแทน</b> ได้: ถ่ายหลายรูปรอบตัว ภาพจะถูกวางตามทิศที่ถ่าย แล้วปลาว่ายทับบนภาพ';
+    if (d.perm === 'denied') return `<b>🚫 เคยกดไม่อนุญาตกล้องไว้</b> ต้องเปิดเองที่: ${how}<br>แล้วกด 📷 ขอสิทธิ์กล้องอีกครั้ง`;
+    return `<b>⚠️ ${camError()}</b><br>กด 📷 ขอสิทธิ์กล้องอีกครั้ง แล้วเลือก "อนุญาต" ตอนที่มีหน้าต่างถาม · ถ้าไม่มีหน้าต่างถามขึ้นมา แปลว่ากรอบนี้บล็อกกล้อง ให้ใช้ 📸 ถ่ายรูปห้องแทน`;
+  }
+  async function showPerm(){ setPhase('perm'); setMsg('📷 ยังไม่ได้ภาพจากกล้อง'); $('arPermMsg').textContent = '⏳ กำลังตรวจสอบสิทธิ์กล้อง...'; $('arPermMsg').innerHTML = permText(await camDiag()); }
+  $('arPermRetry').onclick = async () => {   // asked straight from this tap, so the browser may show its question
+    setMsg('📷 กำลังขอสิทธิ์กล้อง...'); const c = await startCam(); if (!st.active){ stopCam(); return; }
+    document.body.classList.toggle('arnocam', !c); if (c){ updateFov(); proceed(); } else showPerm();
+  };
+  $('arPermSkip').onclick = () => proceed();
+
+  /* ---------- 📸 no live camera: photos of the room, each pinned where it was taken (the motion sensor gives the direction) ---------- */
+  let shotQ = null;
+  const headQuat = () => st.gyro && ori ? deviceQuat(ori).clone() : new THREE.Quaternion().setFromEuler(new THREE.Euler(st.pitch, st.yaw, 0, 'YXZ'));
+  function takePhoto(){ shotQ = headQuat(); $('arFile').value = ''; $('arFile').click(); }
+  $('arPhoto').onclick = takePhoto; for (const b of document.querySelectorAll('.arPhotoBtn')) b.onclick = takePhoto;
+  $('arFile').onchange = async e => {
+    const f = e.target.files?.[0], q = shotQ; shotQ = null; if (!f || !q) return;
+    try {
+      const bmp = await createImageBitmap(f), k = Math.min(1, 1024/Math.max(bmp.width, bmp.height)), c = makeCanvas(Math.round(bmp.width*k), Math.round(bmp.height*k));
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      const D0 = 9, pa = c.width/c.height, long = 2*D0*Math.tan(st.lfov*Math.PI/360), w = pa >= 1 ? long : long*pa, h = w/pa;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, depthTest: false, depthWrite: false, toneMapped: false })); m.renderOrder = -10;
+      m.position.set(0, st.h, 0).addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(q), D0); m.quaternion.copy(q); photoG.add(m);
+      D.toast(`📸 วางรูปไว้ที่ทิศนี้แล้ว (${photoG.children.length} รูป) · หันไปทิศอื่นแล้วถ่ายเพิ่มให้รอบห้องได้`, null, 4500);
+      if (st.phase === 'perm') proceed();
+    } catch (err){ console.warn(err); D.toast('เปิดรูปที่ถ่ายไม่สำเร็จ ลองถ่ายใหม่อีกครั้ง'); }
+  };
   function frame(dt){
     if (!st.active || !R) return; st.T += dt; st.frame++;
     cam.position.set(0, st.h, 0);
@@ -235,6 +278,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function exit(){
     if (!st.active) return; st.active = false; st.build++; st.phase = 'off'; document.body.classList.remove('ar', 'arnocam');
     removeEventListener('deviceorientation', onOri); ori = null; st.gyro = false; stopCam(); clearFish(); pool = []; snap = null;
+    for (const c of [...photoG.children]){ photoG.remove(c); c.geometry.dispose(); c.material.map?.dispose(); c.material.dispose(); }
     if (R){ for (const c of [...markG.children]) if (c !== boundLine){ markG.remove(c); c.geometry.dispose(); c.material.dispose(); } R.clear(); }
     D.cloud.setAr(false); D.onExit();
   }

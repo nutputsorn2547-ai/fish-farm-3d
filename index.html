@@ -443,16 +443,22 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <div id="arTop" class="panel"><b>📷 AR ปลาว่ายรอบตัว</b> <span id="arStep" class="muted"></span><div id="arMsg" class="muted"></div></div>
   <button id="arX" class="warm">✕ ออก</button>
   <div id="arCross"></div><div id="arAim"></div>
+  <div id="arPerm" class="panel arBar">
+    <div id="arPermMsg" style="line-height:1.6"></div>
+    <div class="arRow"><button id="arPermRetry" class="big warm">📷 ขอสิทธิ์กล้องอีกครั้ง</button><button id="arPhoto" class="big">📸 ถ่ายรูปห้องแทน</button></div>
+    <div class="arRow"><button id="arPermSkip">🌊 ใช้ฉากน้ำ (ไม่มีภาพกล้อง)</button></div>
+  </div>
+  <input type="file" id="arFile" accept="image/*" capture="environment" style="display:none">
   <div id="arScan" class="panel arBar">
     <div class="muted"><b>🔎 สแกนห้อง (ไม่ใช้เอไอ)</b> มือถือไม่มีเซนเซอร์วัดระยะ จึงให้เล็งจุดที่พื้นชนผนังหรือขาเฟอร์นิเจอร์แล้วกดปัก โดยหันรอบตัวปักได้หลายจุด จะข้ามก็ได้ ปลาจะว่ายทะลุทุกอย่าง</div>
     <div class="arRow"><span>🧍 ความสูงมือถือจากพื้น</span><input type="range" id="arH" min="0.2" max="1.8" step="0.05" value="1.4"><b id="arHV">1.40 ม.</b></div>
     <div class="arRow"><button class="sm" data-arh="1.4">🧍 ยืน</button><button class="sm" data-arh="1.0">🪑 นั่ง</button><button class="sm" data-arh="0.45">🖥️ เหนือโต๊ะ</button><span id="arMarkN" class="muted"></span></div>
-    <div class="arRow"><button id="arMark" class="big">📍 ปักจุดขอบ</button><button id="arUndo">↩️ ลบล่าสุด</button><button id="arGo" class="big warm">🐟 ปล่อยปลา ▶</button></div>
+    <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arMark" class="big">📍 ปักจุดขอบ</button><button id="arUndo">↩️ ลบล่าสุด</button><button id="arGo" class="big warm">🐟 ปล่อยปลา ▶</button></div>
   </div>
   <div id="arSwim" class="panel arBar">
     <div class="arRow"><span>📏 ขนาดปลา</span><input type="range" id="arS" min="10" max="100" step="5" value="100"><b id="arSV">100% (ขนาดจริง)</b></div>
     <div class="arRow"><span>🐟 จำนวน</span><input type="range" id="arN" min="1" max="40" step="1" value="14"><b id="arNV"></b></div>
-    <div class="arRow"><button id="arRescan">🔎 สแกนห้องใหม่</button><button id="arAgain">🔄 สุ่มปลาชุดใหม่</button></div>
+    <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arRescan">🔎 สแกนห้องใหม่</button><button id="arAgain">🔄 สุ่มปลาชุดใหม่</button></div>
     <div class="muted">แตะที่ตัวปลาเพื่อดูชื่อและขนาดจริง · ปลาไม่ถูกจำกัดด้วยสิ่งของจริง เว้นแต่ปักจุดขอบไว้</div>
   </div>
 </div>
