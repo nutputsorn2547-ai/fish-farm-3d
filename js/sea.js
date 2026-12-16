@@ -11,7 +11,7 @@ import { kvGet, kvSet, kvDel } from './store.js';
 import { initEditor } from './editor.js';
 import { initExtras } from './extras.js';
 import { initAquarium } from './aquarium.js';
-import { initAR } from './ar.js?v=20261216m';
+import { initAR } from './ar.js?v=20261216n';
 import { openSculpt } from './sculpt.js';
 
 const MAX = 500, BOUND = 55, DAY_S = 150, MAX_PATCH = 60;
