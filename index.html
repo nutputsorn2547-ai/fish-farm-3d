@@ -474,6 +474,7 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
     <div id="arHandBox" style="display:none;flex-direction:column;gap:6px">
       <div class="arRow"><canvas id="arHandPrev" width="80" height="60" style="width:120px;height:90px;border-radius:8px;background:#000;display:none"></canvas><div id="arHandMsg" class="muted" style="flex:1;min-width:150px"></div></div>
       <div class="arRow"><span>📏 ระยะมือจากกล้องตอนวางในกรอบ</span><input type="range" id="arReach" min="15" max="80" step="1" value="35"><b id="arReachV">35 ซม.</b></div>
+      <div class="arRow"><button id="arCamMode" class="big warm" style="display:none">📷 ใช้กล้องธรรมดา (เพื่อให้จับมือได้)</button></div>
       <div class="arRow"><button id="arHandCal" class="big warm">🖐️ เรียนรู้มือ: วางมือในกรอบ</button><button id="arHandRot" class="sm">↻ หมุนทิศมือจำลอง 0°</button><button id="arHandLR" class="sm">🖐️ กรอบมือขวา (แตะสลับ)</button><button id="arHandFlip" class="sm">⇅/↔ ปรับทิศภาพมือ</button></div>
       <div class="arRow"><button id="arThumb" class="big on">👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด</button></div>
       <div class="arRow"><span class="muted">🍞 ให้อาหาร:</span><button id="arFeed1" class="sm">เล็ก</button><button id="arFeed2" class="sm">กลาง</button><button id="arFeed4" class="sm">ใหญ่</button><span class="muted">หรือยกนิ้วโป้งแล้วเขย่า 1 / 2 / 4 ครั้ง</span></div>
@@ -590,6 +591,6 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <div class="muted" style="margin-top:6px">ปลาจะว่ายเข้าทะเลพร้อมชนิดอาหารเดิม</div>
 </div></div>
 
-<script type="module" src="js/sea.js?v=20261216e"></script>
+<script type="module" src="js/sea.js?v=20261216f"></script>
 </body>
 </html>

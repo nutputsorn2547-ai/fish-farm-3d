@@ -492,14 +492,14 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
   function setHandSrc(s){
     hand.src = s; hand.has = s === 'virtual'; hand.lost = 0; hand.cal = null; hand.calMsg = ''; hand.m = ''; hand.learn = null; drawFrame(false);
-    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = $('arHandRot').style.display = v || dp ? 'none' : ''; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
+    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = $('arHandRot').style.display = v || dp ? 'none' : ''; $('arCamMode').style.display = (v || dp) && xr.on ? '' : 'none'; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
     setHandMsg();
   }
   function setHandMsg(){
     const real = hand.src === 'video' || hand.src === 'xrcam', h = hand.learn ? 'L' + Math.round(hand.learn.fit*20) + '.' + hand.learn.sec : real && !hand.model ? 'm' : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
     $('arHandMsg').innerHTML = hand.learn ? `🖐️ <b>วางมือเปล่า ๆ ให้พอดีกรอบบนจอ</b> ฝ่ามือหันเข้ากล้อง ถือห่างราว ${Math.round(st.reach*100)} ซม.<br>${Math.round(hand.learn.fit*100)}% พอดี · ` + (hand.learn.hold ? `<b>ค้างนิ่ง ๆ อีก ${hand.learn.sec} วิ</b>` : 'ขยับจนกรอบเป็นสีเขียว')
       : real && !hand.model ? '🖐️ ยังไม่รู้จักมือคุณ กด <b>เรียนรู้มือ</b> แล้ววางมือในกรอบ เกมจะจำสีและรูปทรงของสิ่งที่อยู่ในกรอบว่าเป็นมือ'
-      : hand.src === 'virtual' ? '🖐️ <b>ตอนนี้ยังไม่ได้ตามมือจริง</b> โมเดลมือจึงค้างอยู่กลางจอ' + (hand.why ? '<br>สาเหตุ: ' + hand.why : '') + '<br>ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
+      : hand.src === 'virtual' ? '🖐️ <b>ตอนนี้ยังไม่ได้ตามมือจริง</b> โมเดลมือจึงค้างอยู่กลางจอ' + (hand.why ? '<br>สาเหตุ: ' + hand.why : '') + '<br>👉 <b>กดปุ่ม “ใช้กล้องธรรมดา” ด้านล่าง</b> เพื่อให้เกมเห็นมือคุณ (โหมดนี้เปิดเป็นหน้าเว็บแยก ไม่ใช่ AR จริง) หรือ' + '<br>ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
       : hand.src === 'xrdepth' ? (hand.has ? `🖐️ ใช้เซนเซอร์ระยะของเครื่อง · วัตถุที่ใกล้ที่สุด (ควรเป็นมือ) ห่าง <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}<br>ชูมือเปล่า ๆ ไว้ข้างหน้า อย่าให้มีของอื่นใกล้กล้องกว่ามือ` : '🖐️ ใช้เซนเซอร์ระยะของเครื่อง · ยังไม่เห็นมือ ชูมือให้ห่างกล้อง 20–90 ซม. และอย่าให้มีของอื่นใกล้กว่ามือ')
       : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}`
       : '🖐️ ยังไม่เห็นมือ · ชูมือเข้ากล้อง (หาสิ่งที่สีและรูปทรงเหมือนที่เรียนรู้ไว้) · ถ้าจับผิด กดเรียนรู้ใหม่ตรงที่ที่จะเล่น';
@@ -596,6 +596,11 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arC').oninput = e => { st.ceilH = +e.target.value; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.'; };
   $('arTouch').onclick = () => setTouch(!st.touch);
   $('arHandCal').onclick = startLearn;
+  $('arCamMode').onclick = () => {   // WebAR gave no camera picture: use the plain camera instead (needs the game as its own page, not inside claude.ai)
+    const GH = 'https://nutputsorn2547-ai.github.io/fish-farm-3d/#arcam';
+    if (/github\.io$/.test(location.hostname)){ camOnly = true; leave(); setTimeout(() => enter('local'), 400); return; }
+    const w = window.open(GH, '_blank'); if (!w) D.toast('เปิดลิงก์นี้ในเบราว์เซอร์: ' + GH, null, 9000);
+  };
   $('arHandRot').onclick = () => { hand.rot = (hand.rot + 1) % 4; $('arHandRot').textContent = '↻ หมุนทิศมือจำลอง ' + hand.rot*90 + '°'; };
   $('arHandLR').onclick = () => { hand.left = !hand.left; $('arHandLR').textContent = hand.left ? '🤚 กรอบมือซ้าย (แตะสลับ)' : '🖐️ กรอบมือขวา (แตะสลับ)'; if (hand.src === 'video' || hand.src === 'xrcam') startLearn(); };
   $('arReach').oninput = e => { st.reach = +e.target.value/100; $('arReachV').textContent = Math.round(st.reach*100) + ' ซม.'; applyRef(); };
@@ -617,13 +622,14 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arS').value = Math.round(st.scale*100); $('arC').value = st.ceilH; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.';
 
   /* ---------- enter · frame · exit ---------- */
+  let camOnly = false;   // plain camera (no WebAR session): the only way to get camera pictures on phones whose WebAR gives none
   async function enter(src = 'local'){
     if (st.active) return; st.src = src; st.active = true; D.onEnter(); D.cloud.setAr(true);
     document.body.classList.add('ar'); document.body.classList.remove('arnocam');
     ensureGL(); st.marks = []; st.auto = []; st.yaw = 0; st.pitch = 0; st.err = ''; xr.err = ''; st.frame = 0; st.cx = st.cz = 0; st.fy = 0; ori = null; markCount(); setPhase('boot'); $('arScan').style.display = $('arSwim').style.display = 'none';
     msgBase = ''; setMsg('📷 กำลังเปิดโหมด AR...'); $('arStep').textContent = 'ขั้นที่ 1/3 · เปิดกล้อง';
     await xrReady;
-    if (xr.supported && await startXR()){   // the browser asks for the camera itself
+    if (!camOnly && xr.supported && await startXR()){   // the browser asks for the camera itself
       if (!st.active){ xrCleanup(); return; }
       st.cam = true; populate(); proceed(); return;
     }
@@ -734,9 +740,9 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
   const closeLink = () => { lm.style.display = 'none'; clearInterval(linkT); };
   async function deepLink(){   // the phone scanned the QR
-    sm.style.display = 'flex'; $('arStartSrc').textContent = '☁️ กำลังตรวจเครื่องและดูว่าคอมส่งปลามาไหม...';
+    camOnly = /^#arcam/.test(location.hash); sm.style.display = 'flex'; $('arStartSrc').textContent = '☁️ กำลังตรวจเครื่องและดูว่าคอมส่งปลามาไหม...';
     await xrReady; const m = await D.cloud.check(true);
-    const sup = xr.supported ? '✅ เครื่องนี้เปิด AR จริงได้' : '⚠️ เครื่อง/เบราว์เซอร์นี้เปิด AR จริงไม่ได้ (ต้อง Chrome บน Android ที่มี ARCore) จะได้แค่ฉากน้ำหรือถ่ายรูปห้อง';
+    const sup = camOnly ? '📷 โหมดกล้องธรรมดา (จับมือได้) · ต้องอนุญาตกล้องเมื่อเบราว์เซอร์ถาม' : xr.supported ? '✅ เครื่องนี้เปิด AR จริงได้' : '⚠️ เครื่อง/เบราว์เซอร์นี้เปิด AR จริงไม่ได้ (ต้อง Chrome บน Android ที่มี ARCore) จะได้แค่ฉากน้ำหรือถ่ายรูปห้อง';
     $('arStartSrc').textContent = sup + ' · ' + (m?.fish?.length ? `☁️ ปลาจากคอม ${m.fish.length} ตัว พร้อมแล้ว` : '☁️ ยังไม่พบปลาจากคอม: เปิดเกมบนคอมแล้วกด 📷 AR ที่คอมก่อน (ล็อกอินบัญชีเดียวกัน) หรือใช้ปลาในเครื่องนี้');
   }
   $('arLinkClose').onclick = closeLink;
