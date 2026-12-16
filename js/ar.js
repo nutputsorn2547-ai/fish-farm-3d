@@ -16,7 +16,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 export function initAR(D){            // D: { snapshot(), toast(html, _, ms), onEnter(), onExit(), cloud }
   const st = { active: false, phase: 'off', h: 1.4, scale: 1, count: 14, cam: false, gyro: false, yaw: 0, pitch: 0, lfov: 66, T: 0, frame: 0, build: 0, err: '', src: 'local',
     marks: [], auto: [], planeT: 0, aimHit: null, cx: 0, cz: 0, vx: 0, vy: 1.4, vz: 0, fy: 0, cInit: false,
-    area: 'manual', ceilH: 2.6, touch: false, hd: .6 };   // area: 'manual' = you mark the floor corners · 'free' = no limit, walk anywhere
+    area: 'manual', ceilH: 2.6, touch: false, hd: .6, reach: .6, thumbReq: true };   // area: 'manual' = you mark the floor corners · 'free' = no limit, walk anywhere
   const xr = { supported: false, on: false, s: null, ref: null, hit: null, floor: true, err: '', view: null, bind: null, camOK: false };
   let xrReady = Promise.resolve(false);
   try { xrReady = (navigator.xr?.isSessionSupported?.('immersive-ar') ?? Promise.resolve(false)).then(v => (xr.supported = !!v)).catch(() => false); } catch {}
@@ -164,7 +164,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const s0 = clamp(rec.len, .06, MAXLEN), grp = new THREE.Group(); grp.rotation.order = 'YZX'; grp.add(m.g);
     for (const ms of m.ms) ms.userData.ar = rec;
     const az = rand(0, TAU), r = rand(1 + s0*.8, Math.max(1.6 + s0*.8, limitR(az) - .3));
-    const a = { rec, m, grp, pi: idx, s0, disp: s0*st.scale, pos: new THREE.Vector3(st.cx + Math.sin(az)*r, rand(.2, ceil()), st.cz + Math.cos(az)*r), vel: new THREE.Vector3(rand(-.3, .3), 0, rand(-.3, .3)), tgt: new THREE.Vector3(), tT: 0, yaw: rand(0, 6), pitch: 0, bend: 0, ph: rand(0, 6), fph: rand(0, 6), way: Math.random() < .5 ? -1 : 1, sq: 0, sqSide: 0 };
+    const a = { rec, m, grp, pi: idx, s0, disp: s0*st.scale, pos: new THREE.Vector3(st.cx + Math.sin(az)*r, rand(.2, ceil()), st.cz + Math.cos(az)*r), vel: new THREE.Vector3(rand(-.3, .3), 0, rand(-.3, .3)), tgt: new THREE.Vector3(), tT: 0, yaw: rand(0, 6), pitch: 0, bend: 0, ph: rand(0, 6), fph: rand(0, 6), way: Math.random() < .5 ? -1 : 1, sq: 0, sqSide: 0, feedT: 0, nib: 0, fi: 0 };
     grp.scale.setScalar(a.disp); grp.position.copy(a.pos); fg.add(grp); fish.push(a); return true;
   }
   function removeFish(a){ fg.remove(a.grp); disposeTree(a.grp); }
@@ -205,7 +205,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       const sp = SPD[a.rec.role]*(.7 + .4*Math.sqrt(s)); a.tT -= dt;
       if (a.tT < 0 || a.pos.distanceTo(a.tgt) < .3 + s*.4) pickTarget(a);
       des.subVectors(a.tgt, a.pos).normalize().multiplyScalar(sp);
-      if (st.touch && hand.has) touchFish(a, s, dt);
+      if (a.feedT > 0 && st.touch){ a.feedT -= dt; feedFish(a, s, sp, dt); } else if (st.touch && hand.has) touchFish(a, s, dt);
       v3.set(a.pos.x - st.vx, a.pos.y - vy, a.pos.z - st.vz); const dc = v3.length(), minD = .5 + s*.7;   // never swim into the viewer
       if (dc < minD){ v3.normalize(); des.addScaledVector(v3, 1.2 + 2.2*(1 - dc/minD)); if (dc < minD*.6) a.pos.set(st.vx, vy, st.vz).addScaledVector(v3, minD*.6); }
       a.vel.lerp(des, Math.min(1, dt*.9)); a.pos.addScaledVector(a.vel, dt);
@@ -228,11 +228,17 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
 
   /* ---------- 🖐️ touch the fish: no AI ----------
-     Real hand: skin-colour pixels (YCbCr range) of a tiny 80x60 camera picture -> biggest blob = your hand; its distance comes from how big it looks.
-     The picture comes from the live camera video, or from WebXR "camera-access". If neither exists the hand is a ball in the middle of the screen. */
-  const HW = 80, HH = 60, hand = { has: false, lost: 0, pos: new THREE.Vector3(), r: .09, src: 'virtual', flipY: false, flipX: false, buf: new Uint8Array(HW*HH*4), px: new Uint8ClampedArray(HW*HH*4), err: '' };
-  let hGL = null, hMesh = null, hCtx = null, hPrev = null;
-  const hc = makeCanvas(HW, HH);
+     Real hand: skin-colour pixels (YCbCr range) of a tiny 80x60 camera picture -> the biggest blob is your hand.
+     Distance: you hold your arm fully out once (calibration); after that the size of the blob tells how far the hand is (half the size = twice as far).
+     A see-through hand model, sized to your hand and turned like it, replaces the old ball, so you can judge where it is.
+     Fish treat the model as a solid object. 👍 + shaking = feed: 1 shake calls small fish, 2 medium, 4 large. */
+  const HW = 80, HH = 60, hand = { has: false, lost: 0, pos: new THREE.Vector3(), q: new THREE.Quaternion(), src: 'virtual', flipY: false, flipX: false, buf: new Uint8Array(HW*HH*4), px: new Uint8ClampedArray(HW*HH*4), err: '',
+    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '' };
+  // solid spheres of the hand in its own space (metres, palm facing the camera, fingers along +y): palm, finger tips and middles, thumb
+  const LS = [[0, 0, 0, .05], [0, .035, 0, .045], [-.033, .1, 0, .013], [-.033, .07, 0, .014], [-.011, .115, 0, .013], [-.011, .08, 0, .014], [.011, .108, 0, .013], [.011, .075, 0, .014], [.033, .09, 0, .012], [.033, .065, 0, .013], [-.075, .035, 0, .015], [-.095, .06, 0, .013]];
+  hand.sw = LS.map(() => ({ p: new THREE.Vector3(), r: 0 }));
+  let hGL = null, hMesh = null, hCtx = null, hPrev = null; const pel = [];
+  const hc = makeCanvas(HW, HH), ZAX = new THREE.Vector3(0, 0, 1), rollQ = new THREE.Quaternion();
   const rayO = new THREE.Vector3(), rayD = new THREE.Vector3();
   function viewRay(nx, ny){   // a ray out of the camera through screen point (nx, ny) in -1..1
     if (xr.on && xr.view){ const v = xr.view; rayO.copy(v.p); rayD.set(nx, ny, 1).applyMatrix4(v.inv).normalize().applyQuaternion(v.q); }
@@ -240,9 +246,12 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
   function ensureHandMesh(){
     if (hMesh) return; hMesh = new THREE.Group();
-    const s = new THREE.Mesh(new THREE.SphereGeometry(hand.r, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffc9a0, transparent: true, opacity: .5, depthWrite: false }));
-    const w = new THREE.Mesh(new THREE.SphereGeometry(hand.r*1.02, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: .45 }));
-    hMesh.add(s, w); hMesh.visible = false; scene.add(hMesh);
+    const skin = new THREE.MeshBasicMaterial({ color: 0xffd3b5, transparent: true, opacity: .42, depthWrite: false }), edge = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: .22 });
+    const add = (geo, x, y, rz = 0) => { const a = new THREE.Mesh(geo, skin), b = new THREE.Mesh(geo, edge); for (const m of [a, b]){ m.position.set(x, y, 0); m.rotation.z = rz; hMesh.add(m); } };
+    add(new THREE.SphereGeometry(1, 20, 14).scale(.048, .055, .02), 0, .005);                                  // palm
+    for (const [x, len] of [[-.033, .055], [-.011, .065], [.011, .06], [.033, .048]]) add(new THREE.CapsuleGeometry(.0108, len, 4, 8), x, .05 + len/2 + .012);   // four fingers
+    add(new THREE.CapsuleGeometry(.0115, .045, 4, 8), -.073, .04, .75);                                         // thumb
+    hMesh.visible = false; scene.add(hMesh);
   }
   function skinBlob(px){
     const N = HW*HH, m = new Uint8Array(N), lab = new Int16Array(N), stack = []; let best = null, id = 0;
@@ -268,11 +277,45 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const fy = bottomUp !== hand.flipY, fx = hand.flipX;
     for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++){ const sy = fy ? HH - 1 - y : y, sx = fx ? HW - 1 - x : x, s = (sy*HW + sx)*4, d = (y*HW + x)*4; hand.px[d] = src[s]; hand.px[d + 1] = src[s + 1]; hand.px[d + 2] = src[s + 2]; hand.px[d + 3] = 255; }
   }
+  function blobStats(blob){   // where the hand points, whether it looks like a thumbs-up, using plain pixel counting
+    const id = blob.best.id, lab = blob.lab, rows = new Int16Array(HH); let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = HW, x1 = 0, y0 = HH, y1 = 0;
+    for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++) if (lab[y*HW + x] === id){ n++; sx += x; sy += y; sxx += x*x; syy += y*y; sxy += x*y; rows[y]++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const cx = sx/n, cy = sy/n, m20 = sxx/n - cx*cx, m02 = syy/n - cy*cy, m11 = sxy/n - cx*cy, root = Math.sqrt(4*m11*m11 + (m20 - m02)**2), l1 = (m20 + m02 + root)/2, l2 = (m20 + m02 - root)/2;
+    let ax = 0, ay = -1; if ((l1 - l2)/Math.max(1e-6, l1 + l2) > .18){ const t = .5*Math.atan2(2*m11, m20 - m02); ax = Math.cos(t); ay = Math.sin(t); }   // long axis (a round blob has none: assume fingers up)
+    let pmin = 1e9, pmax = -1e9, A = null, B = null;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const p = (x - cx)*ax + (y - cy)*ay; if (p < pmin){ pmin = p; A = [x, y]; } if (p > pmax){ pmax = p; B = [x, y]; } }
+    const edgeD = P => Math.min(P[0], HW - 1 - P[0], P[1], HH - 1 - P[1]); let sign = 1;   // the end nearest the picture's edge is the wrist; the fingers point away from it
+    if (Math.abs(edgeD(A) - edgeD(B)) > 3) sign = edgeD(B) < edgeD(A) ? -1 : 1; else sign = ay < 0 ? 1 : -1;
+    const fx = ax*sign, fy = ay*sign, ang = Math.atan2(-fx, -fy);
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, top = Math.max(2, Math.round(bh*.28)); let tw = 0, wmax = 0; for (let y = y0; y < y0 + top; y++) tw += rows[y]; tw /= top; for (let y = y0; y <= y1; y++) wmax = Math.max(wmax, rows[y]);
+    return { ang, thumb: tw < .55*wmax && n/(bw*bh) > .5 && bh >= bw*.95 && n >= 70 };   // thumbs-up: a narrow thumb on top of a wide, solid fist
+  }
+  const gs = { x: { dir: 0, ext: 0 }, y: { dir: 0, ext: 0 }, sx: 0, sy: 0, last: 0, fr: 0, th: 0 };
+  function gesture(u, v, thumb, now){   // counts the strokes of a shake: every change of direction bigger than ~3 pixels
+    const THR = .035; if (!gs.fr){ gs.x.ext = u; gs.y.ext = v; gs.x.dir = gs.y.dir = 0; gs.fr = 1; gs.th = thumb ? 1 : 0; return; }
+    for (const [k, val, sk] of [[gs.x, u, 'sx'], [gs.y, v, 'sy']]){
+      if (!k.dir){ if (Math.abs(val - k.ext) > THR){ k.dir = Math.sign(val - k.ext); k.ext = val; gs[sk]++; gs.last = now; } }
+      else if ((val - k.ext)*k.dir > 0) k.ext = val;
+      else if (Math.abs(val - k.ext) > THR){ k.dir = -k.dir; k.ext = val; gs[sk]++; gs.last = now; }
+    }
+    gs.fr++; if (thumb) gs.th++;
+  }
+  function gestureDone(now){
+    if (!(gs.sx + gs.sy)) return; if (now - gs.last < 900) return;
+    const strokes = Math.max(gs.sx, gs.sy), thumbOK = gs.th >= gs.fr*.4; gs.sx = gs.sy = 0; gs.x.dir = gs.y.dir = 0; gs.fr = gs.th = 0;
+    if (strokes < 2){ return; }
+    if (st.thumbReq && !thumbOK){ D.toast('👍 ยกนิ้วโป้งแล้วเขย่า จึงจะเป็นการให้อาหาร (หรือปิดข้อ "ต้องยกนิ้วโป้ง")', null, 3000); return; }
+    feed(Math.floor(strokes/2));
+  }
   function handFromBlob(blob, tanH){
+    const now = performance.now();
     if (!blob.best){ hand.lost++; if (hand.lost > 6) hand.has = false; return; }
-    hand.lost = 0; const b = blob.best, d = clamp(.11/(Math.sqrt(b.n)/HW*2*tanH), .25, 1.4);   // a hand is about 11 cm across: the smaller it looks, the farther it is
+    hand.lost = 0; const b = blob.best, bs = blobStats(blob), frac = Math.sqrt(b.n)/HW;
+    if (hand.cal) hand.cal.s.push({ f: frac, t: tanH });
+    const d = hand.ref ? clamp(st.reach*hand.ref/frac, .15, 1.6) : clamp(.13/(frac*2*tanH), .25, 1.4);   // calibrated: arm's length / how much smaller than at arm's length
     viewRay(b.u*2 - 1, 1 - b.v*2); const p = rayO.clone().addScaledVector(rayD, d);
-    if (!hand.has){ hand.pos.copy(p); hand.has = true; } else hand.pos.lerp(p, .55);
+    if (!hand.has){ hand.pos.copy(p); hand.ang = bs.ang; hand.has = true; } else { hand.pos.lerp(p, .55); let da = bs.ang - hand.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); hand.ang += da*.5; }
+    hand.thumb = bs.thumb; hand.dist = d; gesture(b.u, b.v, bs.thumb, now);
   }
   function readVideoHand(){
     if (!st.cam || !video.videoWidth) return false;
@@ -303,46 +346,76 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     gl.bindSampler(0, null); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); R.resetState();   // give the GL state back to three.js
     orient(hand.buf, true); const blob = skinBlob(hand.px); showPrev(blob); handFromBlob(blob, xr.view ? xr.view.tanH : .8); return true;
   }
-  function updateHand(){
-    if (!st.touch) return; ensureHandMesh();
-    const real = st.frame % 4 === 0;
+  function updateSpheres(){ for (let i = 0; i < LS.length; i++){ const l = LS[i], w = hand.sw[i]; w.p.set(l[0], l[1], l[2]).multiplyScalar(hand.hs).applyQuaternion(hand.q).add(hand.pos); w.r = l[3]*hand.hs; } }
+  function updateHand(dt){
+    if (!st.touch) return; ensureHandMesh(); const now = performance.now(), real = st.frame % 4 === 0;
     if (hand.src === 'video'){ if (real && !readVideoHand()) setHandSrc('virtual'); }
-    if (hand.src === 'virtual'){ viewRay(0, 0); hand.pos.copy(rayO).addScaledVector(rayD, st.hd); hand.has = true; }
-    hMesh.visible = hand.has && st.phase === 'swim'; if (hMesh.visible) hMesh.position.copy(hand.pos);
+    if (hand.src === 'virtual'){ viewRay(0, 0); hand.pos.copy(rayO).addScaledVector(rayD, st.hd); hand.has = true; hand.ang = 0; hand.dist = st.hd; }
+    if (hand.cal && now >= hand.cal.end){   // calibration finished: the median size of the hand at arm's length
+      const S = hand.cal.s.map(x => x.f).sort((a, b) => a - b); hand.cal = null;
+      if (S.length < 5){ hand.calMsg = ''; D.toast('⚠️ ไม่เห็นมือพอ ลองใหม่: ยื่นมือเปล่า ๆ สุดแขนให้อยู่กลางภาพ ในที่สว่าง', null, 4500); }
+      else { const f = S[S.length >> 1]; hand.ref = f; const tan = (xr.on && xr.view ? xr.view.tanH : Math.tan(cam.fov*Math.PI/360)*cam.aspect), side = f*2*tan*st.reach; hand.hs = clamp(side/.13, .6, 1.6); hand.calMsg = ''; D.toast(`✅ บันทึกแล้ว: มือกว้างราว ${Math.round(side*100)} ซม. ที่ระยะ ${Math.round(st.reach*100)} ซม. จากนี้ขนาดโมเดลมือและระยะจะตรงกับตัวคุณ`, null, 5000); }
+      hand.m = '';
+    }
+    if (hand.has){
+      const qv = xr.on && xr.view ? xr.view.q : cam.quaternion; hand.q.copy(qv).multiply(rollQ.setFromAxisAngle(ZAX, hand.ang)); updateSpheres();
+      hMesh.position.copy(hand.pos); hMesh.quaternion.copy(hand.q); hMesh.scale.setScalar(hand.hs);
+    }
+    hMesh.visible = hand.has && st.phase === 'swim';
+    gestureDone(now);
+    for (let i = pel.length - 1; i >= 0; i--){ const p = pel[i]; p.t -= dt; p.v.y -= .05*dt; p.m.position.addScaledVector(p.v, dt); if (p.t <= 0){ scene.remove(p.m); pel.splice(i, 1); } }
     if (real) setHandMsg();
   }
+  function startCal(){
+    if (hand.src === 'virtual') return D.toast('โหมดนี้ไม่มีภาพกล้องให้วัดมือ ใช้แถบ "ระยะมือเสมือน" แทน');
+    hand.cal = { s: [], end: performance.now() + 3500 }; hand.calMsg = '📏 <b>ยื่นมือเปล่า ๆ ให้สุดแขน</b> ฝ่ามือหันเข้าหากล้อง ค้างไว้กลางภาพ 3 วินาที...'; hand.m = ''; setHandMsg();
+  }
   function setHandSrc(s){
-    hand.src = s; hand.has = s === 'virtual'; hand.lost = 0;
-    $('arHandPrev').style.display = s === 'virtual' ? 'none' : 'block'; $('arHandD').parentElement.style.display = s === 'virtual' ? 'flex' : 'none'; $('arHandFlip').style.display = s === 'virtual' ? 'none' : '';
+    hand.src = s; hand.has = s === 'virtual'; hand.lost = 0; hand.cal = null; hand.calMsg = ''; hand.m = '';
+    const v = s === 'virtual'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v ? 'none' : ''; $('arHandCal').style.display = v ? 'none' : ''; $('arReach').parentElement.style.display = v ? 'none' : 'flex';
     setHandMsg();
   }
   function setHandMsg(){
-    const h = hand.src === 'virtual' ? 'v' : hand.has ? 'y' : 'n'; if (hand.m === h) return; hand.m = h;
-    $('arHandMsg').innerHTML = hand.src === 'virtual'
-      ? '🖐️ <b>มือเสมือน</b> = ลูกบอลสีเนื้อกลางจอ (หน้านี้ไม่อนุญาตให้อ่านภาพกล้องเพื่อจับมือจริง) ขยับมือถือให้ลูกบอลไปโดนปลา ปรับระยะด้วยแถบด้านล่าง'
-      : hand.has ? '🖐️ จับมือได้แล้ว · ชูมือกลางภาพแล้วแตะปลา (ถ้ามือไม่ตรงกับช่องสีเขียว กด ⇅/↔ ปรับทิศ)' : '🖐️ ยังไม่เห็นมือ · ชูมือเปล่า ๆ ให้กล้องเห็นชัด ในที่สว่าง ไม่ใส่ถุงมือ';
+    const h = hand.calMsg ? 'c' + (hand.cal ? Math.ceil((hand.cal.end - performance.now())/1000) : '') : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
+    $('arHandMsg').innerHTML = hand.calMsg ? hand.calMsg + ` (${Math.max(0, Math.ceil((hand.cal.end - performance.now())/1000))})`
+      : hand.src === 'virtual' ? '🖐️ <b>มือเสมือน</b> อยู่กลางจอ (หน้านี้ไม่ให้อ่านภาพกล้อง จึงจับมือจริงไม่ได้) ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
+      : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.ref ? '' : ' (ยังไม่ได้ตั้งค่าแขน กด 📏 เพื่อให้ตรงกับตัวคุณ)'}${hand.thumb ? ' · 👍' : ''}`
+      : '🖐️ ยังไม่เห็นมือ · ชูมือเปล่า ๆ ให้กล้องเห็นชัด ในที่สว่าง ไม่ใส่ถุงมือ' + (hand.ref ? '' : ' · แนะนำกด 📏 ตั้งค่าแขนก่อน');
   }
   function setTouch(on){
-    st.touch = on; $('arTouch').classList.toggle('on', on); $('arHandBox').style.display = on ? 'flex' : 'none'; $('arTouch').textContent = on ? '🖐️ โหมดสัมผัส: เปิด' : '🖐️ โหมดสัมผัสปลา';
-    if (!on){ hand.has = false; if (hMesh) hMesh.visible = false; return; }
+    st.touch = on; $('arTouch').classList.toggle('on', on); $('arHandBox').style.display = on ? 'flex' : 'none'; $('arTouch').textContent = on ? '🖐️ โหมดสัมผัส: เปิด (แตะปิด)' : '🖐️ โหมดสัมผัสปลา';
+    if (!on){ hand.has = false; hand.cal = null; hand.calMsg = ''; if (hMesh) hMesh.visible = false; for (const p of pel) scene.remove(p.m); pel.length = 0; for (const a of fish) a.feedT = 0; return; }
     ensureHandMesh(); setHandSrc(xr.on && xr.camOK ? 'xrcam' : st.cam && !xr.on ? 'video' : 'virtual');
   }
-  const fwd = new THREE.Vector3(), cp = new THREE.Vector3(), away = new THREE.Vector3();
-  function touchFish(a, s, dt){   // the hand is a solid ball: the fish swims round it, and if it is really touched it thrashes
+  const fwd = new THREE.Vector3(), cp = new THREE.Vector3(), away = new THREE.Vector3(), goal = new THREE.Vector3();
+  function touchFish(a, s, dt){   // the hand model is solid: the fish swims round it, and if it is really touched it thrashes
     const cy = Math.cos(a.pitch); fwd.set(Math.cos(a.yaw)*cy, Math.sin(a.pitch), -Math.sin(a.yaw)*cy);
-    const bodyR = Math.max(.035, s*.14), rr = bodyR + hand.r; let hit = null, dmin = Infinity, kmin = 0;
-    for (const k of [-.4, -.2, 0, .2, .4]){ cp.copy(a.pos).addScaledVector(fwd, k*s); const dd = cp.distanceTo(hand.pos); if (dd < dmin){ dmin = dd; kmin = k; hit = cp.clone(); } }
-    const near = rr + .22 + s*.25;
-    if (dmin > near) return;
-    away.subVectors(hit, hand.pos); if (away.lengthSq() < 1e-6) away.set(rand(-1, 1), .3, rand(-1, 1)); away.normalize();
-    des.addScaledVector(away, 1.6*(1 - (dmin - rr)/(near - rr)));   // swim around it
-    if (dmin < rr){   // contact
-      a.pos.addScaledVector(away, (rr - dmin)*.9);   // can't pass through
-      a.vel.addScaledVector(away, 1.6 + 1.2*s); a.sq = 1;
-      const lx = -Math.sin(a.yaw), lz = -Math.cos(a.yaw), rel = hand.pos.x - a.pos.x, relz = hand.pos.z - a.pos.z;
-      a.sqSide = (lx*rel + lz*relz) >= 0 ? 1 : -1;   // which side of the body the hand is on: the body curls away from it
-      a.sqK = kmin;
+    const bodyR = Math.max(.035, s*.14), near0 = .22 + s*.25; let dmin = 1e9, kmin = 0, hit = null, over = 0;
+    for (const k of [-.4, -.2, 0, .2, .4]){ cp.copy(a.pos).addScaledVector(fwd, k*s);
+      for (const w of hand.sw){ const dd = cp.distanceTo(w.p) - (bodyR + w.r); if (dd < dmin){ dmin = dd; kmin = k; hit = w; over = dd; } } }
+    if (dmin > near0) return;
+    cp.copy(a.pos).addScaledVector(fwd, kmin*s); away.subVectors(cp, hit.p); if (away.lengthSq() < 1e-8) away.set(rand(-1, 1), .3, rand(-1, 1)); away.normalize();
+    des.addScaledVector(away, 1.6*(1 - clamp(dmin, 0, near0)/near0));   // swim round it
+    if (dmin < 0){   // contact
+      a.pos.addScaledVector(away, -dmin*.9); a.vel.addScaledVector(away, 1.4 + 1.2*s); a.sq = 1;
+      const lx = -Math.sin(a.yaw), lz = -Math.cos(a.yaw); a.sqSide = (lx*(hit.p.x - a.pos.x) + lz*(hit.p.z - a.pos.z)) >= 0 ? 1 : -1;   // the body curls away from the side that was touched
     }
+  }
+  /* ---------- 🍞 feeding: 👍 + shake ---------- */
+  const pelGeo = new THREE.SphereGeometry(.008, 6, 4), pelMat = new THREE.MeshBasicMaterial({ color: 0xc98b3a });
+  function feed(n){
+    if (!fish.length) return; const cls = n >= 4 ? 'l' : n >= 2 ? 'm' : 's', N = fish.length, sorted = [...fish].sort((p, q) => p.s0 - q.s0), t = Math.max(1, Math.ceil(N/3));
+    let grp = cls === 's' ? sorted.slice(0, t) : cls === 'm' ? sorted.slice(t, 2*t) : sorted.slice(-t); if (!grp.length) grp = [sorted[cls === 's' ? 0 : cls === 'm' ? N >> 1 : N - 1]];
+    grp = grp.sort(() => Math.random() - .5).slice(0, cls === 's' ? 5 : cls === 'm' ? 3 : 2);
+    for (const a of grp){ a.feedT = 14; a.nib = rand(.3, 1); a.fi = (Math.random()*hand.sw.length) | 0; }
+    for (let i = 0; i < 12; i++){ const m = new THREE.Mesh(pelGeo, pelMat); m.position.copy(hand.pos).add(new THREE.Vector3(rand(-.04, .04), rand(-.02, .04), rand(-.04, .04))); scene.add(m); pel.push({ m, v: new THREE.Vector3(rand(-.08, .08), rand(-.05, .02), rand(-.08, .08)), t: rand(1.5, 2.6) }); }
+    D.toast(`🍞 ให้อาหาร${n >= 4 ? ' (เขย่า 4 ครั้ง)' : ''}: เรียกปลา${cls === 's' ? 'ตัวเล็ก' : cls === 'm' ? 'ตัวปานกลาง' : 'ตัวใหญ่'} ${grp.length} ตัวมาตอดมือ`, null, 3500);
+  }
+  function feedFish(a, s, sp, dt){   // swim to the hand and nibble it
+    const w = hand.sw[a.fi] || hand.sw[0], dir0 = away.subVectors(a.pos, w.p); if (dir0.lengthSq() < 1e-8) dir0.set(0, 1, 0); dir0.normalize();
+    goal.copy(w.p).addScaledVector(dir0, w.r + s*.14 + .015); const d = a.pos.distanceTo(goal);
+    des.subVectors(goal, a.pos).normalize().multiplyScalar(sp*(d > s*1.2 ? 1.8 : .5));
+    if (d < s*.45 + .06){ a.nib -= dt; if (a.nib < 0){ a.nib = rand(.45, 1.1); a.sq = .35; a.sqSide = Math.random() < .5 ? -1 : 1; a.fi = (Math.random()*hand.sw.length) | 0; a.vel.addScaledVector(dir0, .6); } }   // a little peck, then another spot on the hand
   }
 
   /* ---------- UI ---------- */
@@ -397,6 +470,10 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arModeManual').onclick = () => setArea('manual'); $('arModeFree').onclick = () => setArea('free');
   $('arC').oninput = e => { st.ceilH = +e.target.value; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.'; };
   $('arTouch').onclick = () => setTouch(!st.touch);
+  $('arHandCal').onclick = startCal;
+  $('arReach').oninput = e => { st.reach = +e.target.value/100; $('arReachV').textContent = Math.round(st.reach*100) + ' ซม.'; };
+  $('arThumb').onclick = () => { st.thumbReq = !st.thumbReq; $('arThumb').textContent = st.thumbReq ? '👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด' : '👍 ต้องยกนิ้วโป้งตอนเขย่า: ปิด (เขย่ามือเฉย ๆ ก็ได้)'; };
+  for (const [id, n] of [['arFeed1', 1], ['arFeed2', 2], ['arFeed4', 4]]) $(id).onclick = () => { if (!st.touch) setTouch(true); feed(n); };
   $('arHandFlip').onclick = () => { if (!hand.flipY && !hand.flipX) hand.flipY = true; else if (hand.flipY && !hand.flipX) hand.flipX = true; else if (hand.flipY) hand.flipY = false; else { hand.flipX = false; } };   // cycles: normal → ⇅ → ⇅+↔ → ↔
   $('arHandD').oninput = e => { st.hd = +e.target.value/100; $('arHandDV').textContent = Math.round(st.hd*100) + ' ซม.'; };
   $('arH').oninput = e => { st.h = +e.target.value; $('arHV').textContent = st.h.toFixed(2) + ' ม.'; };
@@ -494,7 +571,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       if (st.gyro && ori) cam.quaternion.copy(deviceQuat(ori)); else cam.rotation.set(st.pitch, st.yaw, 0, 'YXZ');
     }
     if (st.phase === 'scan'){ const m = aim(); $('arAim').textContent = m ? `เล็งที่${xr.on ? 'พื้นผิว' : 'พื้น'}ห่างประมาณ ${m.d.toFixed(1)} ม.` : xr.on ? '🔎 ขยับมือถือช้า ๆ ให้เห็นพื้นหรือผนังจนมีวงกลมสีฟ้าขึ้น' : '⬇️ ก้มกล้องลงเล็งที่พื้น (ตรงที่พื้นชนผนัง/ขาเฟอร์นิเจอร์)'; if (xr.on && st.frame % 30 === 0) markCount(); }
-    if (st.phase === 'swim'){ updateHand(); swim(Math.min(dt, .05)); } else if (hMesh) hMesh.visible = false;
+    if (st.phase === 'swim'){ updateHand(Math.min(dt, .05)); swim(Math.min(dt, .05)); } else if (hMesh) hMesh.visible = false;
     R.render(scene, cam);
     if (xr.on && st.touch && hand.src === 'xrcam' && st.phase === 'swim' && st.frame % 4 === 0){ try { readXRHand(); } catch (e){ console.warn('hand', e); setHandSrc('virtual'); } }   // read the camera after drawing, so three.js state is never disturbed mid-frame
   }

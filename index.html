@@ -467,7 +467,10 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
     <div class="arRow"><button id="arTouch" class="big">🖐️ โหมดสัมผัสปลา</button></div>
     <div id="arHandBox" style="display:none;flex-direction:column;gap:6px">
       <div class="arRow"><canvas id="arHandPrev" width="80" height="60" style="width:120px;height:90px;border-radius:8px;background:#000;display:none"></canvas><div id="arHandMsg" class="muted" style="flex:1;min-width:150px"></div></div>
-      <div class="arRow"><button id="arHandFlip" class="sm">⇅/↔ ปรับทิศภาพมือ</button></div>
+      <div class="arRow"><span>💪 ความยาวแขน</span><input type="range" id="arReach" min="40" max="90" step="1" value="60"><b id="arReachV">60 ซม.</b></div>
+      <div class="arRow"><button id="arHandCal" class="big warm">📏 ตั้งค่าแขน: ยื่นมือสุดแขน</button><button id="arHandFlip" class="sm">⇅/↔ ปรับทิศภาพมือ</button></div>
+      <div class="arRow"><button id="arThumb" class="big on">👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด</button></div>
+      <div class="arRow"><span class="muted">🍞 ให้อาหาร:</span><button id="arFeed1" class="sm">เล็ก</button><button id="arFeed2" class="sm">กลาง</button><button id="arFeed4" class="sm">ใหญ่</button><span class="muted">หรือยกนิ้วโป้งแล้วเขย่า 1 / 2 / 4 ครั้ง</span></div>
       <div class="arRow"><span>↔️ ระยะมือเสมือน</span><input type="range" id="arHandD" min="20" max="150" step="5" value="60"><b id="arHandDV">60 ซม.</b></div>
     </div>
     <div class="arRow"><span>📏 ขนาดปลา</span><input type="range" id="arS" min="10" max="100" step="5" value="100"><b id="arSV">100% (ขนาดจริง)</b></div>
