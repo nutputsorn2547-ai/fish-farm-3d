@@ -11,7 +11,7 @@ import { kvGet, kvSet, kvDel } from './store.js';
 import { initEditor } from './editor.js';
 import { initExtras } from './extras.js';
 import { initAquarium } from './aquarium.js';
-import { initAR } from './ar.js?v=20261216j';
+import { initAR } from './ar.js?v=20261216k';
 import { openSculpt } from './sculpt.js';
 
 const MAX = 500, BOUND = 55, DAY_S = 150, MAX_PATCH = 60;
@@ -1269,7 +1269,7 @@ const aq = initAquarium({ R, snapshot: aqSnapshot, simTick, fdFromURLs: u => fdF
   onExit(){ ctl.enabled = true; R.setPixelRatio(Math.min(devicePixelRatio, Q.pr)); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); R.setSize(innerWidth, innerHeight); } });
 $('aqBtn').onclick = () => aq.enter();
 // 📷 AR: fish swim around you over the rear camera (the sea itself pauses meanwhile)
-const ar = initAR({ snapshot: aqSnapshot, toast, cloud: aq.cloud,
+const ar = initAR({ snapshot: aqSnapshot, fdFromURLs: u => fdFromURLs(...u), toast, cloud: aq.cloud,
   onEnter(){ ctl.enabled = false; setTool(null); if (multiMode) setMultiMode(false); document.querySelectorAll('.modal').forEach(m => m.style.display = 'none'); },
   onExit(){ ctl.enabled = true; last = performance.now(); } });
 $('arBtn').onclick = () => { if (aq.active) return; ar.press(); };   // computer: connect the phone first · phone: straight in

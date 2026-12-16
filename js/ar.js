@@ -159,6 +159,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   async function addFish(rec, idx, my){
     let fd = snap.designs[rec.d]?.fd;
     if (!fd && st.src === 'cloud'){ try { fd = await D.cloud.design(rec.d); } catch (e){ console.warn(e); } }
+    if (!fd && st.src === 'room'){ try { const key = 'd' + rec.d; if (!roomFD.has(key)) roomFD.set(key, Promise.resolve(D.fdFromURLs((snap.designs[rec.d]?.urls || []).map(u => u || null)))); fd = await roomFD.get(key); } catch (e){ console.warn(e); } }
     if (!fd || my !== st.build || !st.active) return false;
     let m; try { m = fishMats(fd, rec.hue); } catch (e){ console.warn(e); return false; }
     const s0 = clamp(rec.len, .06, MAXLEN), grp = new THREE.Group(); grp.rotation.order = 'YZX'; grp.add(m.g);
@@ -178,10 +179,12 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     while (fish.length > n){ const a = fish.pop(); removeFish(a); nextIdx = a.pi; }
     if (my === st.build) setMsg();
   }
+  const roomFD = new Map(); let roomSnap = null;
   async function populate(){
     const my = ++st.build; clearFish();
     let fromCloud = false;
-    if (st.src === 'cloud'){
+    if (st.src === 'room' && roomSnap){ snap = roomSnap; fromCloud = true; }
+    else if (st.src === 'cloud'){
       setMsg('☁️ กำลังโหลดปลาที่คอมส่งมา...'); const m = await D.cloud.check(true); if (my !== st.build || !st.active) return;
       if (!m || !m.fish.length){ D.toast('ไม่พบปลาที่ส่งมาจากคอม จึงใช้ปลาในเครื่องนี้แทน', null, 4000); snap = D.snapshot(); }
       else { snap = { fish: m.fish, designs: {} }; fromCloud = true; }
@@ -726,10 +729,11 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   const lm = $('arLinkModal'), sm = $('arStart'); let qrDone = false, linkT = 0;
   function linkStatus(){
     if (lm.style.display === 'none'){ clearInterval(linkT); return; }
-    $('arLinkMsg').textContent = '📷 สแกน QR แล้วมือถือจะเปิดกล้องจริงทันที (ต้องกดอนุญาตกล้อง) · ใช้ปลาที่เก็บในเบราว์เซอร์มือถือหน้านั้น';
+    if (!onGH) $('arLinkMsg').textContent = '⚠️ รหัสห้องใช้ได้เมื่อเปิดเกมผ่านหน้า GitHub บนคอม (ลิงก์ด้านล่าง) ไม่ใช่ผ่าน claude.ai';
   }
   async function openLink(){
     lm.style.display = 'flex'; $('arUrl').textContent = LINK; linkStatus(); clearInterval(linkT); linkT = setInterval(linkStatus, 700);
+    if (onGH) hostRoom(); else $('arRoomCode').textContent = '—';
     if (qrDone) return;
     try { const mod = await Promise.race([import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]); const qrcode = mod.default || mod;
       const q = qrcode(0, 'M'); q.addData(LINK); q.make(); const n = q.getModuleCount(), cs = 6, c = $('arQR'); c.width = c.height = (n + 8)*cs; const x = c.getContext('2d');
@@ -737,10 +741,63 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       c.style.display = 'block'; qrDone = true;
     } catch (e){ console.warn(e); $('arQR').style.display = 'none'; }
   }
+
+  /* ---------- 🔑 room code: the computer (GitHub page) hands its fish to the phone over a direct WebRTC link ---------- */
+  const onGH = /github\.io$/.test(location.hostname), PFX = 'ffarm3d-', ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let peerLib = null, hostPeer = null, roomCode = '';
+  const loadPeer = () => peerLib || (peerLib = window.Peer ? Promise.resolve(window.Peer) : new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'; sc.onload = () => window.Peer ? res(window.Peer) : rej(new Error('peerjs')); sc.onerror = () => rej(new Error('โหลดตัวเชื่อมไม่ได้')); document.head.appendChild(sc); }));
+  const newCode = () => Array.from({ length: 5 }, () => ALPHA[Math.floor(Math.random()*ALPHA.length)]).join('');
+  function roomPayload(){
+    const sn = D.snapshot(true), used = new Set(sn.fish.map(f => f.d)), designs = {};
+    for (const k of used) if (sn.designs[k]) designs[k] = { urls: sn.designs[k].urls };
+    return JSON.stringify({ fish: sn.fish, designs });
+  }
+  async function hostRoom(){
+    if (hostPeer) return; $('arRoomCode').textContent = '...'; $('arRoomSt').textContent = '⏳ กำลังสร้างห้อง...';
+    try { const Peer = await loadPeer();
+      for (let tries = 0; tries < 6; tries++){
+        const code = newCode();
+        const ok = await new Promise(res => { const pr = new Peer(PFX + code); const t = setTimeout(() => { try { pr.destroy(); } catch {} res(false); }, 12000);
+          pr.on('open', () => { clearTimeout(t); hostPeer = pr; roomCode = code; res(true); });
+          pr.on('error', e => { clearTimeout(t); try { pr.destroy(); } catch {} res(e.type === 'unavailable-id' ? null : false); }); });
+        if (ok) break; if (ok === false) throw new Error('ต่อเซิร์ฟเวอร์จับคู่ไม่ได้');
+      }
+      if (!hostPeer) throw new Error('สร้างห้องไม่ได้');
+      $('arRoomCode').textContent = roomCode; $('arRoomSt').textContent = '⏳ รอโทรศัพท์กรอกรหัสนี้...';
+      hostPeer.on('connection', conn => { conn.on('open', async () => {
+        try { $('arRoomSt').textContent = '📤 กำลังส่งปลา...'; const js = roomPayload(), CH = 60000, n = Math.ceil(js.length/CH);
+          conn.send({ t: 'start', n, len: js.length });
+          for (let i = 0; i < n; i++){ conn.send({ t: 'c', i, s: js.slice(i*CH, (i + 1)*CH) }); while (conn.dataChannel && conn.dataChannel.bufferedAmount > 4e6) await new Promise(r => setTimeout(r, 50)); }
+          conn.send({ t: 'end' }); $('arRoomSt').textContent = '✅ ส่งปลาให้โทรศัพท์แล้ว (' + (js.length/1e6).toFixed(1) + ' MB) · รหัสนี้ยังใช้ซ้ำได้';
+        } catch (e){ console.warn(e); $('arRoomSt').textContent = '⚠️ ส่งปลาไม่สำเร็จ: ' + (e.message || e); } }); });
+      hostPeer.on('disconnected', () => { try { hostPeer.reconnect(); } catch {} });
+    } catch (e){ console.warn(e); hostPeer = null; $('arRoomCode').textContent = '—'; $('arRoomSt').textContent = '⚠️ ' + (e.message || e) + ' · ปิดแล้วเปิดใหม่เพื่อลองอีกครั้ง'; }
+  }
+  function joinRoom(code){   // phone: fetch the fish of the room, then start the camera
+    return new Promise(async (res, rej) => {
+      const Peer = await loadPeer().catch(rej); if (!Peer) return;
+      const pr = new Peer(), fail = m => { try { pr.destroy(); } catch {} rej(new Error(m)); }, T = setTimeout(() => fail('หมดเวลา: ต่อห้องไม่ได้ (ลองใช้ Wi-Fi เดียวกับคอม)'), 25000);
+      pr.on('error', e => { clearTimeout(T); fail(e.type === 'peer-unavailable' ? 'ไม่พบห้องรหัสนี้ (เช็กรหัส และเปิดหน้าจอรหัสที่คอมค้างไว้)' : 'ต่อไม่ได้: ' + e.type); });
+      pr.on('open', () => { const conn = pr.connect(PFX + code, { reliable: true }); let parts = [], n = 0;
+        conn.on('data', d => { clearTimeout(T);
+          if (d.t === 'start'){ n = d.n; parts = new Array(n); $('arRoomJoinSt').textContent = '📥 กำลังรับปลา 0%'; }
+          else if (d.t === 'c'){ parts[d.i] = d.s; $('arRoomJoinSt').textContent = `📥 กำลังรับปลา ${Math.round((d.i + 1)/n*100)}%`; }
+          else if (d.t === 'end'){ try { const o = JSON.parse(parts.join('')); try { pr.destroy(); } catch {} res(o); } catch (e){ fail('ข้อมูลปลาเสียหาย'); } } });
+        conn.on('error', e => { clearTimeout(T); fail('ต่อห้องไม่ได้'); }); });
+    });
+  }
+  $('arRoomGo').onclick = async () => {
+    const code = $('arRoomIn').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length < 5) return D.toast('กรอกรหัสห้อง 5 ตัวอักษรที่คอมแสดง');
+    $('arRoomGo').disabled = true; $('arRoomJoinSt').textContent = '⏳ กำลังเชื่อมห้อง ' + code + '...';
+    try { roomSnap = await joinRoom(code); roomFD.clear(); $('arRoomModal').style.display = 'none'; enter('room'); }
+    catch (e){ $('arRoomJoinSt').textContent = '⚠️ ' + (e.message || e); }
+    $('arRoomGo').disabled = false;
+  };
+  $('arRoomLocal').onclick = () => { $('arRoomModal').style.display = 'none'; enter('local'); };
   const closeLink = () => { lm.style.display = 'none'; clearInterval(linkT); };
   async function deepLink(){   // the phone scanned the QR
     camOnly = /^#arcam/.test(location.hash);
-    if (camOnly){ sm.style.display = 'none'; try { await enter('local'); } catch (e){ console.warn(e); } return; }   // QR → straight into the real camera, no extra page or button
+    if (camOnly){ sm.style.display = 'none'; $('arRoomModal').style.display = 'flex'; setTimeout(() => $('arRoomIn').focus(), 100); return; }   // QR → ask for the room code, then straight into the real camera
     sm.style.display = 'flex'; $('arStartSrc').textContent = '☁️ กำลังตรวจเครื่องและดูว่าคอมส่งปลามาไหม...';
     await xrReady; const m = await D.cloud.check(true);
     const sup = camOnly ? '📷 โหมดกล้องธรรมดา (จับมือได้) · ต้องอนุญาตกล้องเมื่อเบราว์เซอร์ถาม' : xr.supported ? '✅ เครื่องนี้เปิด AR จริงได้' : '⚠️ เครื่อง/เบราว์เซอร์นี้เปิด AR จริงไม่ได้ (ต้อง Chrome บน Android ที่มี ARCore) จะได้แค่ฉากน้ำหรือถ่ายรูปห้อง';
