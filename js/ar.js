@@ -233,7 +233,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
      A see-through hand model, sized to your hand and turned like it, replaces the old ball, so you can judge where it is.
      Fish treat the model as a solid object. 👍 + shaking = feed: 1 shake calls small fish, 2 medium, 4 large. */
   const HW = 80, HH = 60, hand = { has: false, lost: 0, pos: new THREE.Vector3(), q: new THREE.Quaternion(), src: 'virtual', flipY: false, flipX: false, buf: new Uint8Array(HW*HH*4), px: new Uint8ClampedArray(HW*HH*4), err: '',
-    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '', model: null, learn: null, left: false, pu: .5, pv: .5 };
+    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '', model: null, learn: null, left: false, pu: .5, pv: .5, rot: 0 };
   // solid spheres of the hand in its own space (metres, palm facing the camera, fingers along +y): palm, finger tips and middles, thumb
   const LS = [[0, 0, 0, .05], [0, .035, 0, .045], [-.033, .1, 0, .013], [-.033, .07, 0, .014], [-.011, .115, 0, .013], [-.011, .08, 0, .014], [.011, .108, 0, .013], [.011, .075, 0, .014], [.033, .09, 0, .012], [.033, .065, 0, .013], [-.075, .035, 0, .015], [-.095, .06, 0, .013]];
   hand.sw = LS.map(() => ({ p: new THREE.Vector3(), r: 0 }));
@@ -264,20 +264,20 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (g >= 0) c.fillRect(-.14 - g/2, .25, .28 + g, arm ? 3 : .25);
     c.restore();
   }
-  const frameS = () => Math.min(innerHeight*.62, innerWidth*.8/.85);
+  const frameS = () => Math.min(innerHeight*.56, innerWidth*.8/.85), frameY = () => innerHeight*.42;
   function frameMasks(){   // which of the 80x60 pixels lie inside the hand frame (core), and which are surely NOT hand (bg: outside the frame and not the arm coming up into it)
     const key = innerWidth + 'x' + innerHeight + hand.left; if (key === frKey && coreM) return; frKey = key;
     const W = innerWidth, H = innerHeight, c = mk.getContext('2d', { willReadFrequently: true });
-    const run = (g, arm) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, HW, HH); c.setTransform(HW/W, 0, 0, HH/H, 0, 0); handShape(c, W/2, H/2, frameS(), g, hand.left, arm); const d = c.getImageData(0, 0, HW, HH).data, m = new Uint8Array(HW*HH); for (let i = 0; i < m.length; i++) m[i] = d[i*4 + 3] > 160 ? 1 : 0; return m; };
+    const run = (g, arm) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, HW, HH); c.setTransform(HW/W, 0, 0, HH/H, 0, 0); handShape(c, W/2, frameY(), frameS(), g, hand.left, arm); const d = c.getImageData(0, 0, HW, HH).data, m = new Uint8Array(HW*HH); for (let i = 0; i < m.length; i++) m[i] = d[i*4 + 3] > 160 ? 1 : 0; return m; };
     coreM = run(-.06, false); const o = run(.14, true); bgM = new Uint8Array(o.length); for (let i = 0; i < o.length; i++) bgM[i] = o[i] ? 0 : 1;
   }
   function drawFrame(on, good){
-    const cv = $('arFrameCv'); if (!cv) return; if (!on){ cv.style.display = 'none'; frLast = ''; return; }
+    const cv = $('arFrameCv'); if (!cv) return; $('arUI').classList.toggle('learning', !!on); if (!on){ cv.style.display = 'none'; frLast = ''; return; }
     const W = innerWidth, H = innerHeight, key = W + 'x' + H + (good ? 'g' : 'n') + hand.left; cv.style.display = 'block'; if (key === frLast) return; frLast = key;
     cv.width = W; cv.height = H; const c = cv.getContext('2d'), S = frameS(), col = good ? '#7dffa0' : '#5fe0ff';
-    c.shadowColor = col; c.shadowBlur = 20; c.globalAlpha = .9; handShape(c, W/2, H/2, S, .03, hand.left, false, col);
-    c.shadowBlur = 0; c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; handShape(c, W/2, H/2, S, -.005, hand.left, false);
-    c.globalCompositeOperation = 'source-over'; c.globalAlpha = .13; handShape(c, W/2, H/2, S, -.005, hand.left, false, col);
+    c.shadowColor = col; c.shadowBlur = 20; c.globalAlpha = .9; handShape(c, W/2, frameY(), S, .03, hand.left, false, col);
+    c.shadowBlur = 0; c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; handShape(c, W/2, frameY(), S, -.005, hand.left, false);
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = .13; handShape(c, W/2, frameY(), S, -.005, hand.left, false, col);
   }
   const ecc = c => { const cx = c.sx/c.n, cy = c.sy/c.n, a = c.sxx/c.n - cx*cx, b = c.syy/c.n - cy*cy, d = c.sxy/c.n - cx*cy, rt = Math.sqrt(4*d*d + (a - b)**2), l1 = (a + b + rt)/2, l2 = (a + b - rt)/2; return Math.sqrt(Math.max(0, l2)/Math.max(1e-6, l1)); };   // 1 = round, 0 = a line
   function labelAll(m){   // every connected group of 1s, with its pixel count and moments
@@ -432,7 +432,9 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (depthM){ const side = frac*2*tanH*depthM; hand.hs = lerp(hand.hs, clamp(side/.13, .6, 1.6), .2); }   // hand size follows from distance and apparent size
     viewRay(bs.u*2 - 1, 1 - bs.v*2); if (depthM) d = depthM/Math.max(.3, rayCos);   // the sensor measures along the view direction, the ray is slanted
     const p = rayO.clone().addScaledVector(rayD, d);
-    if (!hand.has){ hand.pos.copy(p); hand.ang = bs.ang; hand.has = true; } else { hand.pos.lerp(p, .55); let da = bs.ang - hand.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); hand.ang += da*.5; }
+    const gxb = -Math.sin(bs.ang), gyb = -Math.cos(bs.ang), an = Math.atan2(-gxb*innerWidth/HW, -gyb*innerHeight/HH) + hand.rot*Math.PI/2;   // finger direction in the squashed 80x60 picture -> on the real screen
+    if (hPrev){ const x = hPrev.getContext('2d'), cx = bs.u*HW, cy = bs.v*HH; x.strokeStyle = '#ffe14d'; x.lineWidth = 2; x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx + gxb*16, cy + gyb*16); x.stroke(); }   // yellow arrow in the preview = where the game thinks the fingers point
+    if (!hand.has){ hand.pos.copy(p); hand.ang = an; hand.has = true; } else { hand.pos.lerp(p, .55); let da = an - hand.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); hand.ang += da*.5; }
     hand.thumb = bs.thumb; hand.dist = d; hand.pu = bs.u; hand.pv = bs.v; gesture(bs.u, bs.v, bs.thumb, now);
   }
   function readVideoHand(){
@@ -490,7 +492,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
   function setHandSrc(s){
     hand.src = s; hand.has = s === 'virtual'; hand.lost = 0; hand.cal = null; hand.calMsg = ''; hand.m = ''; hand.learn = null; drawFrame(false);
-    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = v || dp ? 'none' : ''; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
+    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = $('arHandRot').style.display = v || dp ? 'none' : ''; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
     setHandMsg();
   }
   function setHandMsg(){
@@ -594,6 +596,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arC').oninput = e => { st.ceilH = +e.target.value; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.'; };
   $('arTouch').onclick = () => setTouch(!st.touch);
   $('arHandCal').onclick = startLearn;
+  $('arHandRot').onclick = () => { hand.rot = (hand.rot + 1) % 4; $('arHandRot').textContent = '↻ หมุนทิศมือจำลอง ' + hand.rot*90 + '°'; };
   $('arHandLR').onclick = () => { hand.left = !hand.left; $('arHandLR').textContent = hand.left ? '🤚 กรอบมือซ้าย (แตะสลับ)' : '🖐️ กรอบมือขวา (แตะสลับ)'; if (hand.src === 'video' || hand.src === 'xrcam') startLearn(); };
   $('arReach').oninput = e => { st.reach = +e.target.value/100; $('arReachV').textContent = Math.round(st.reach*100) + ' ซม.'; applyRef(); };
   $('arThumb').onclick = () => { st.thumbReq = !st.thumbReq; $('arThumb').textContent = st.thumbReq ? '👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด' : '👍 ต้องยกนิ้วโป้งตอนเขย่า: ปิด (เขย่ามือเฉย ๆ ก็ได้)'; };
