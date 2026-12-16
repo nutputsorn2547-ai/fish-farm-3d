@@ -202,6 +202,20 @@ body.ar #arVideo,body.ar #arCanvas{display:block}
 body.ar.arnocam #arVideo{display:none}
 body.ar.arnocam #arCanvas{background:linear-gradient(#2b8aa8,#0b5574 45%,#021824)}
 body.ar #c3d,body.ar > .panel,body.ar #ocLoad,body.ar #watchBar,body.ar #playHud,body.ar #playPad{display:none!important}
+
+#arDraw{display:none;position:absolute;inset:0;pointer-events:none}
+#arDrawCv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#arDrawTouch{position:absolute;inset:0;pointer-events:auto;touch-action:none}
+#arDTools{position:absolute;left:6px;top:6px;width:210px;max-height:calc(100% - 12px);overflow:auto;pointer-events:auto;transform:scale(var(--dts,1));transform-origin:top left;display:flex;flex-direction:column;gap:6px;padding:8px;line-height:1.4}
+#arDTools.mini > :not(.arDHead){display:none!important}
+#arDTools .arDHead{display:flex;gap:4px;align-items:center;justify-content:space-between}
+#arDCols{display:flex;gap:4px;flex-wrap:wrap}
+.arSw{width:26px;height:26px;border-radius:50%;border:2px solid #fff6;padding:0}.arSw.on{border-color:#fff;box-shadow:0 0 0 2px #0008}
+#arDPen{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:18px;width:104px;height:104px;border-radius:50%;font-size:40px;pointer-events:auto;touch-action:none;background:#ff4d4dcc;border:3px solid #fff;color:#fff}
+#arDPen.on{background:#2fd35bcc;transform:scale(1.08)}
+#arDHint,#arDHint2{position:absolute;left:50%;transform:translateX(-50%);top:8px;max-width:min(560px,60%);background:#000b;color:#fff;border-radius:10px;padding:8px 12px;font-weight:700;text-align:center;display:none}
+#arDHint2{top:auto;bottom:10px;background:#c40b;display:none}
+#arDLearn{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);pointer-events:auto;display:none;font-size:20px;padding:12px 22px}
 #arUI{display:none;position:fixed;inset:0;z-index:10;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 body.ar #arUI{display:block}
 #arUI .panel,#arUI button{pointer-events:auto}
@@ -471,8 +485,25 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
     <div id="arFreeNote" class="muted" style="display:none"><b>♾️ ไม่จำกัดพื้นที่</b> เดินดูปลาไปเรื่อย ๆ ได้ บ้านใหญ่แค่ไหนก็ได้ ปลาจะว่ายตามอยู่รอบตัวคุณ และว่ายทะลุสิ่งของได้ เพราะไม่มีการคำนวณสิ่งกีดขวาง <br>(เดินได้เต็มที่เมื่อเปิดด้วย Chrome บน Android แบบ AR จริง)</div>
     <div class="arRow"><button class="arPhotoBtn" style="display:none">📸 ถ่ายรูปห้อง</button><button id="arGo" class="big warm">🐟 ปล่อยปลา ▶</button></div>
   </div>
+  <div id="arDraw">
+    <canvas id="arDrawCv"></canvas><div id="arDrawTouch"></div>
+    <div id="arDTools" class="panel">
+      <div class="arDHead"><b>✏️ วาดปลา 3D</b><span><button class="sm" id="arDSm" title="ย่อเครื่องมือ">➖</button><button class="sm" id="arDLg" title="ขยายเครื่องมือ">➕</button><button class="sm" id="arDMin" title="พับเครื่องมือ">▾</button></span></div>
+      <div id="arDStat" class="muted"></div>
+      <div id="arDCols"></div>
+      <div class="arRow"><span>ขนาดเส้น</span><input type="range" id="arDSize" min="4" max="40" step="1" value="12" style="width:90px"><b id="arDSizeV"></b></div>
+      <div class="arRow"><span>ระยะนิ้ววาด</span><input type="range" id="arDDist" min="15" max="150" step="1" value="45" style="width:90px"><b id="arDDistV">45 ซม.</b></div>
+      <button id="arDMode" class="sm">👆 ใช้นิ้วลากจอ</button>
+      <button id="arDPick" class="sm warm">🖌️ เลือกพู่กัน (ปลายสีเด่น)</button>
+      <div class="arRow"><button id="arDUndo" class="sm">↩ ย้อนเส้น</button><button id="arDClear" class="sm">🗑 ล้าง</button></div>
+      <button id="arDBack" class="sm">✕ กลับไปดูปลา</button>
+    </div>
+    <div id="arDHint"></div><div id="arDHint2">🔄 หมุนโทรศัพท์เป็นแนวนอนเพื่อวาด</div>
+    <button id="arDLearn" class="big warm">🎯 จำปลายพู่กัน</button>
+    <button id="arDPen" title="แตะ = เริ่ม/จบเส้น · กดค้าง = วาดตอนกด">✏️</button>
+  </div>
   <div id="arSwim" class="panel arBar">
-    <div class="arRow"><button id="arTouch" class="big">🖐️ โหมดสัมผัสปลา</button></div>
+    <div class="arRow"><button id="arTouch" class="big">🖐️ โหมดสัมผัสปลา</button><button id="arDrawBtn" class="big warm">✏️ วาดปลา 3D</button></div>
     <div id="arHandBox" style="display:none;flex-direction:column;gap:6px">
       <div class="arRow"><canvas id="arHandPrev" width="80" height="60" style="width:120px;height:90px;border-radius:8px;background:#000;display:none"></canvas><button id="arLearnSkip" class="sm" style="display:none">ยกเลิก</button><div id="arHandMsg" class="muted" style="flex:1;min-width:150px"></div></div>
       <div class="arRow"><span>📏 ระยะมือจากกล้องตอนวางในกรอบ</span><input type="range" id="arReach" min="15" max="80" step="1" value="35"><b id="arReachV">35 ซม.</b></div>
@@ -610,6 +641,6 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <div class="muted" style="margin-top:6px">ปลาจะว่ายเข้าทะเลพร้อมชนิดอาหารเดิม</div>
 </div></div>
 
-<script type="module" src="js/sea.js?v=20261216k"></script>
+<script type="module" src="js/sea.js?v=20261216m"></script>
 </body>
 </html>

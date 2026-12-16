@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { buildRig, deformRig } from './rig.js';
 import { $, clamp, rand, lerp, hueShift, makeCanvas } from './util.js';
+import { initDraw } from './ardraw.js?v=20261216m';
 
 const SPD = { herb: 1.1, small: 1.7, big: 1.3 };
 const MAXLEN = 7, DEF_R = 4.5, MAX_R = 12, TAU = Math.PI*2;
@@ -18,7 +19,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     marks: [], auto: [], planeT: 0, aimHit: null, cx: 0, cz: 0, vx: 0, vy: 1.4, vz: 0, fy: 0, cInit: false,
     area: 'manual', ceilH: 2.6, touch: false, hd: .6, reach: .35, thumbReq: true };   // area: 'manual' = you mark the floor corners · 'free' = no limit, walk anywhere
   const xr = { supported: false, on: false, s: null, ref: null, hit: null, floor: true, err: '', view: null, bind: null, camOK: false };
-  let xrReady = Promise.resolve(false);
+  let xrReady = Promise.resolve(false), dr = null;
   try { xrReady = (navigator.xr?.isSessionSupported?.('immersive-ar') ?? Promise.resolve(false)).then(v => (xr.supported = !!v)).catch(() => false); } catch {}
   let R = null, scene = null, cam = null, stream = null, fish = [], pool = [], nextIdx = 0, snap = null, ori = null, boundLine = null, reticle = null, lastT = 0;
   const video = $('arVideo'), canvas = $('arCanvas'), fg = new THREE.Group(), markG = new THREE.Group(), photoG = new THREE.Group();
@@ -485,8 +486,10 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (!st.touch) return; ensureHandMesh(); const now = performance.now(), real = st.frame % 4 === 0;
     if (hand.src === 'video'){ if (real && !readVideoHand()) setHandSrc('virtual'); }
     if (hand.src === 'virtual'){ hand.has = true; hand.dist = st.hd; hand.rw = .043; hand.sk = defaultSk(); hand.adjDirty = true; }
+    const fitOn = $('arFit').style.display !== 'none';   // the fit panel is open: always show the model, even before a real hand was found, so it can be lined up
+    if (fitOn && !hand.has){ hand.sk = defaultSk(); hand.dist = hand.dist || st.hd; hand.adjDirty = true; }
     if (hand.has) layoutHand();
-    hMesh.visible = hand.has && st.phase === 'swim'; if (hMesh.visible && (real || hand.adjDirty)){ drawHandView(); hand.adjDirty = false; }
+    hMesh.visible = (hand.has || fitOn) && st.phase === 'swim'; if (hMesh.visible && (real || hand.adjDirty)){ drawHandView(); hand.adjDirty = false; }
     gestureDone(now);
     for (let i = pel.length - 1; i >= 0; i--){ const p = pel[i]; p.t -= dt; p.v.y -= .05*dt; p.m.position.addScaledVector(p.v, dt); if (p.t <= 0){ scene.remove(p.m); pel.splice(i, 1); } }
     if (real) setHandMsg();
@@ -578,7 +581,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   let msgBase = '';
   function setMsg(extra){ $('arMsg').textContent = extra || msgBase; }
   function setPhase(p){
-    st.phase = p; fg.visible = p === 'swim'; markG.visible = p === 'scan'; if (reticle) reticle.visible = reticle.visible && p === 'scan';
+    st.phase = p; fg.visible = p === 'swim'; $('arDraw').style.display = p === 'draw' ? 'block' : 'none'; dr?.setOn(p === 'draw'); markG.visible = p === 'scan'; if (reticle) reticle.visible = reticle.visible && p === 'scan';
     $('arScan').style.display = p === 'scan' ? 'flex' : 'none'; $('arSwim').style.display = p === 'swim' ? 'flex' : 'none';
     $('arCross').style.display = $('arAim').style.display = p === 'scan' && st.area === 'manual' ? 'block' : 'none';
     if (p !== 'swim' && st.touch) setTouch(false);
@@ -709,14 +712,14 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       if (st.gyro && ori) cam.quaternion.copy(deviceQuat(ori)); else cam.rotation.set(st.pitch, st.yaw, 0, 'YXZ');
     }
     if (st.phase === 'scan'){ const m = aim(); $('arAim').textContent = m ? `เล็งที่${xr.on ? 'พื้นผิว' : 'พื้น'}ห่างประมาณ ${m.d.toFixed(1)} ม.` : xr.on ? '🔎 ขยับมือถือช้า ๆ ให้เห็นพื้นหรือผนังจนมีวงกลมสีฟ้าขึ้น' : '⬇️ ก้มกล้องลงเล็งที่พื้น (ตรงที่พื้นชนผนัง/ขาเฟอร์นิเจอร์)'; if (xr.on && st.frame % 30 === 0) markCount(); }
-    if (st.phase === 'swim'){ updateHand(Math.min(dt, .05)); swim(Math.min(dt, .05)); } else if (hMesh) hMesh.visible = false;
+    if (st.phase === 'swim'){ updateHand(Math.min(dt, .05)); swim(Math.min(dt, .05)); } else { if (hMesh) hMesh.visible = false; if (st.phase === 'draw') dr.frame(dt); }
     R.render(scene, cam);
     if (xr.on && st.touch && hand.src === 'xrdepth' && st.phase === 'swim' && st.frame % 4 === 0){ try { if (readDepthHand(xf)) hand.nocam = 0; else if (++hand.nocam > 20){ hand.why = 'เซนเซอร์ระยะไม่ส่งข้อมูลมา'; setHandSrc('virtual'); } } catch (e){ console.warn('depth', e); hand.why = 'อ่านเซนเซอร์ระยะไม่สำเร็จ (' + (e.message || e) + ')'; setHandSrc('virtual'); } }
     if (xr.on && st.touch && hand.src === 'xrcam' && st.phase === 'swim' && st.frame % 4 === 0){ try { if (readXRHand()) hand.nocam = 0; else if (++hand.nocam > 20){ hand.why = 'WebXR ไม่ส่งภาพกล้องมาให้อ่าน'; setHandSrc(xr.depthOK ? 'xrdepth' : 'virtual'); } } catch (e){ console.warn('hand', e); hand.why = 'อ่านภาพกล้องไม่สำเร็จ (' + (e.message || e) + ')'; setHandSrc(xr.depthOK ? 'xrdepth' : 'virtual'); } }   // read the camera after drawing, so three.js state is never disturbed mid-frame
   }
   function leave(){ if (xr.s){ try { xr.s.end(); } catch { exit(); } } else exit(); }
   function exit(){
-    if (!st.active) return; st.active = false; st.build++; st.phase = 'off'; document.body.classList.remove('ar', 'arnocam');
+    if (!st.active) return; st.active = false; st.build++; st.phase = 'off'; dr.setOn(false); $('arDraw').style.display = 'none'; document.body.classList.remove('ar', 'arnocam');
     const s = xr.s; if (s){ try { s.removeEventListener('end', onXREnd); s.end(); } catch {} } xrCleanup();
     removeEventListener('deviceorientation', onOri); ori = null; st.gyro = false; stopCam(); clearFish(); pool = []; snap = null;
     for (const c of [...photoG.children]){ photoG.remove(c); c.geometry.dispose(); c.material.map?.dispose(); c.material.dispose(); }
@@ -810,5 +813,8 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arStartLocal').onclick = () => { sm.style.display = 'none'; enter('local'); };
   // the 📷 button: on a phone go straight in; on a computer connect the phone first
   function press(){ if (st.active) return; if (touch) enter('local'); else openLink(); }
+  const handPix = (r, g, b) => { const Ms = hand.models; if (!Ms || !Ms.length) return false; const y = .299*r + .587*g + .114*b, cb = 128 - .1687*r - .3313*g + .5*b, cr = 128 + .5*r - .4187*g - .0813*b; for (const M of Ms) if (Math.abs(y - M.y) < M.yTol && mah(M, cb, cr) < M.T*M.T) return true; return false; };
+  dr = initDraw({ scene: () => scene, video, toWorld, st, handPix, camOK: () => st.cam && !xr.on && !!video.videoWidth, back: () => setPhase('swim') });
+  $('arDrawBtn').onclick = () => { if (st.phase === 'swim') setPhase('draw'); };
   return { _t: { hand, fitModel, modelMask, pickHand, labelAll, skeleton }, press, deepLink, enter, exit, frame, get active(){ return st.active; } };
 }
