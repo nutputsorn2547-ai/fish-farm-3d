@@ -256,7 +256,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function skinBlob(px){
     const N = HW*HH, m = new Uint8Array(N), lab = new Int16Array(N), stack = []; let best = null, id = 0;
     for (let i = 0; i < N; i++){ const r = px[i*4], g = px[i*4 + 1], b = px[i*4 + 2], y = .299*r + .587*g + .114*b, cb = 128 - .1687*r - .3313*g + .5*b, cr = 128 + .5*r - .4187*g - .0813*b;
-      m[i] = y > 45 && cb > 77 && cb < 127 && cr > 133 && cr < 173 ? 1 : 0; }
+      m[i] = y > 45 && cb > 70 && cb < 115 && cr > 141 && cr < 178 && cr - cb > 32 ? 1 : 0; }   // stricter than the textbook range: warm floors and wood are not skin
     for (let s = 0; s < N; s++){
       if (!m[s] || lab[s]) continue; id++; let n = 0, sx = 0, sy = 0; stack.length = 0; stack.push(s); lab[s] = id;
       while (stack.length){ const p = stack.pop(), x = p % HW, yy = (p/HW) | 0; n++; sx += x; sy += yy;
@@ -277,18 +277,32 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const fy = bottomUp !== hand.flipY, fx = hand.flipX;
     for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++){ const sy = fy ? HH - 1 - y : y, sx = fx ? HW - 1 - x : x, s = (sy*HW + sx)*4, d = (y*HW + x)*4; hand.px[d] = src[s]; hand.px[d + 1] = src[s + 1]; hand.px[d + 2] = src[s + 2]; hand.px[d + 3] = 255; }
   }
-  function blobStats(blob){   // where the hand points, whether it looks like a thumbs-up, using plain pixel counting
-    const id = blob.best.id, lab = blob.lab, rows = new Int16Array(HH); let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = HW, x1 = 0, y0 = HH, y1 = 0;
-    for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++) if (lab[y*HW + x] === id){ n++; sx += x; sy += y; sxx += x*x; syy += y*y; sxy += x*y; rows[y]++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  function blobStats(blob){   // where the hand points, how big the HAND is (arm cut off at the wrist), whether it looks like a thumbs-up: plain pixel counting
+    const id = blob.best.id, lab = blob.lab; let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = HW, x1 = 0, y0 = HH, y1 = 0;
+    for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++) if (lab[y*HW + x] === id){ n++; sx += x; sy += y; sxx += x*x; syy += y*y; sxy += x*y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     const cx = sx/n, cy = sy/n, m20 = sxx/n - cx*cx, m02 = syy/n - cy*cy, m11 = sxy/n - cx*cy, root = Math.sqrt(4*m11*m11 + (m20 - m02)**2), l1 = (m20 + m02 + root)/2, l2 = (m20 + m02 - root)/2;
-    let ax = 0, ay = -1; if ((l1 - l2)/Math.max(1e-6, l1 + l2) > .18){ const t = .5*Math.atan2(2*m11, m20 - m02); ax = Math.cos(t); ay = Math.sin(t); }   // long axis (a round blob has none: assume fingers up)
+    let ax = 0, ay = -1; if ((l1 - l2)/Math.max(1e-6, l1 + l2) > .12){ const t = .5*Math.atan2(2*m11, m20 - m02); ax = Math.cos(t); ay = Math.sin(t); }   // long axis (a round blob has none: assume fingers up)
     let pmin = 1e9, pmax = -1e9, A = null, B = null;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const p = (x - cx)*ax + (y - cy)*ay; if (p < pmin){ pmin = p; A = [x, y]; } if (p > pmax){ pmax = p; B = [x, y]; } }
-    const edgeD = P => Math.min(P[0], HW - 1 - P[0], P[1], HH - 1 - P[1]); let sign = 1;   // the end nearest the picture's edge is the wrist; the fingers point away from it
+    const edgeD = P => Math.min(P[0], HW - 1 - P[0], P[1], HH - 1 - P[1]); let sign = 1;   // the end nearest the picture's edge is the wrist side; the fingers point away from it
     if (Math.abs(edgeD(A) - edgeD(B)) > 3) sign = edgeD(B) < edgeD(A) ? -1 : 1; else sign = ay < 0 ? 1 : -1;
-    const fx = ax*sign, fy = ay*sign, ang = Math.atan2(-fx, -fy);
-    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, top = Math.max(2, Math.round(bh*.28)); let tw = 0, wmax = 0; for (let y = y0; y < y0 + top; y++) tw += rows[y]; tw /= top; for (let y = y0; y <= y1; y++) wmax = Math.max(wmax, rows[y]);
-    return { ang, thumb: tw < .55*wmax && n/(bw*bh) > .5 && bh >= bw*.95 && n >= 70 };   // thumbs-up: a narrow thumb on top of a wide, solid fist
+    let fx = ax*sign, fy = ay*sign, cut = 0, hn = 0, hx = 0, hy = 0, hx0 = HW, hx1 = 0, hy0 = HH, hy1 = 0, rows = null, M = 0, S = null;
+    for (let iter = 0; iter < 3; iter++){   // find the hand along the current direction, then turn the direction to point wrist -> fingers, and look again
+      let tip = -1e9; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id) tip = Math.max(tip, (x - cx)*fx + (y - cy)*fy);
+      S = (x, y) => Math.max(0, Math.round(tip - ((x - cx)*fx + (y - cy)*fy))); const w = new Float32Array(Math.ceil(HW + HH));
+      let L = 0; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const k = S(x, y); w[k]++; if (k > L) L = k; } L += 1;
+      const sm = i => (w[Math.max(0, i - 1)] + w[i] + w[Math.min(w.length - 1, i + 1)])/3; M = 0; let sM = 0; cut = L;
+      for (let i = 0; i < L; i++){ const v = sm(i); if (v > M){ M = v; sM = i; } else if (M >= 5 && i - sM >= 2 && v < .85*M){ let j = i; while (j + 1 < L && sm(j + 1) <= sm(j)) j++; cut = j; break; } }   // palm = widest part, wrist = where it narrows
+      if (cut === L && L > 2.7*M) cut = Math.round(2.4*M);   // arm with no visible wrist: a hand is about 2.3 palm-widths long
+      let fX = 0, fY = 0, fN = 0, wX = 0, wY = 0, wN = 0; hn = hx = hy = 0; hx0 = HW; hx1 = 0; hy0 = HH; hy1 = 0; rows = new Int16Array(HH);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const k = S(x, y);
+        if (k <= cut){ hn++; hx += x; hy += y; rows[y]++; if (x < hx0) hx0 = x; if (x > hx1) hx1 = x; if (y < hy0) hy0 = y; if (y > hy1) hy1 = y; }
+        if (k <= 1.5){ fX += x; fY += y; fN++; } if (k >= cut*.8 && k <= cut){ wX += x; wY += y; wN++; } }
+      if (fN && wN){ const dx = fX/fN - wX/wN, dy = fY/fN - wY/wN, dl = Math.hypot(dx, dy); if (dl > 1.5){ fx = dx/dl; fy = dy/dl; } }
+    }
+    const gx = fx, gy = fy;
+    hn = Math.max(1, hn); const ang = Math.atan2(-gx, -gy), bw = hx1 - hx0 + 1, bh = hy1 - hy0 + 1, top = Math.max(2, Math.round(bh*.28)); let tw = 0, wmax = 0; for (let y = hy0; y < hy0 + top; y++) tw += rows[y]; tw /= top; for (let y = hy0; y <= hy1; y++) wmax = Math.max(wmax, rows[y]);
+    return { ang, n: hn, u: (hx/hn + .5)/HW, v: (hy/hn + .5)/HH, thumb: tw < .55*wmax && hn/(bw*bh) > .5 && bh >= bw*.95 && hn >= 60 };   // thumbs-up: a narrow thumb on top of a wide, solid fist
   }
   const gs = { x: { dir: 0, ext: 0 }, y: { dir: 0, ext: 0 }, sx: 0, sy: 0, last: 0, fr: 0, th: 0 };
   function gesture(u, v, thumb, now){   // counts the strokes of a shake: every change of direction bigger than ~3 pixels
@@ -310,12 +324,12 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function handFromBlob(blob, tanH){
     const now = performance.now();
     if (!blob.best){ hand.lost++; if (hand.lost > 6) hand.has = false; return; }
-    hand.lost = 0; const b = blob.best, bs = blobStats(blob), frac = Math.sqrt(b.n)/HW;
+    hand.lost = 0; const bs = blobStats(blob), frac = Math.sqrt(bs.n)/HW;
     if (hand.cal) hand.cal.s.push({ f: frac, t: tanH });
     const d = hand.ref ? clamp(st.reach*hand.ref/frac, .15, 1.6) : clamp(.13/(frac*2*tanH), .25, 1.4);   // calibrated: arm's length / how much smaller than at arm's length
-    viewRay(b.u*2 - 1, 1 - b.v*2); const p = rayO.clone().addScaledVector(rayD, d);
+    viewRay(bs.u*2 - 1, 1 - bs.v*2); const p = rayO.clone().addScaledVector(rayD, d);
     if (!hand.has){ hand.pos.copy(p); hand.ang = bs.ang; hand.has = true; } else { hand.pos.lerp(p, .55); let da = bs.ang - hand.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); hand.ang += da*.5; }
-    hand.thumb = bs.thumb; hand.dist = d; gesture(b.u, b.v, bs.thumb, now);
+    hand.thumb = bs.thumb; hand.dist = d; gesture(bs.u, bs.v, bs.thumb, now);
   }
   function readVideoHand(){
     if (!st.cam || !video.videoWidth) return false;
@@ -378,14 +392,15 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function setHandMsg(){
     const h = hand.calMsg ? 'c' + (hand.cal ? Math.ceil((hand.cal.end - performance.now())/1000) : '') : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
     $('arHandMsg').innerHTML = hand.calMsg ? hand.calMsg + ` (${Math.max(0, Math.ceil((hand.cal.end - performance.now())/1000))})`
-      : hand.src === 'virtual' ? '🖐️ <b>มือเสมือน</b> อยู่กลางจอ (หน้านี้ไม่ให้อ่านภาพกล้อง จึงจับมือจริงไม่ได้) ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
+      : hand.src === 'virtual' ? '🖐️ <b>ตอนนี้ยังไม่ได้ตามมือจริง</b> โมเดลมือจึงค้างอยู่กลางจอ' + (hand.why ? '<br>สาเหตุ: ' + hand.why : '') + '<br>ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
       : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.ref ? '' : ' (ยังไม่ได้ตั้งค่าแขน กด 📏 เพื่อให้ตรงกับตัวคุณ)'}${hand.thumb ? ' · 👍' : ''}`
       : '🖐️ ยังไม่เห็นมือ · ชูมือเปล่า ๆ ให้กล้องเห็นชัด ในที่สว่าง ไม่ใส่ถุงมือ' + (hand.ref ? '' : ' · แนะนำกด 📏 ตั้งค่าแขนก่อน');
   }
   function setTouch(on){
     st.touch = on; $('arTouch').classList.toggle('on', on); $('arHandBox').style.display = on ? 'flex' : 'none'; $('arTouch').textContent = on ? '🖐️ โหมดสัมผัส: เปิด (แตะปิด)' : '🖐️ โหมดสัมผัสปลา';
     if (!on){ hand.has = false; hand.cal = null; hand.calMsg = ''; if (hMesh) hMesh.visible = false; for (const p of pel) scene.remove(p.m); pel.length = 0; for (const a of fish) a.feedT = 0; return; }
-    ensureHandMesh(); setHandSrc(xr.on && xr.camOK ? 'xrcam' : st.cam && !xr.on ? 'video' : 'virtual');
+    ensureHandMesh(); hand.nocam = 0; hand.why = xr.on ? (xr.camOK ? '' : 'เบราว์เซอร์/เครื่องนี้ไม่ให้เกมอ่านภาพกล้องใน AR (ไม่มี camera-access)') : st.cam ? '' : 'ไม่ได้อยู่ในโหมด AR จริง (WebXR) และหน้านี้เปิดกล้องเองไม่ได้ จึงไม่มีภาพให้หามือ';
+    setHandSrc(xr.on && xr.camOK ? 'xrcam' : st.cam && !xr.on ? 'video' : 'virtual');
   }
   const fwd = new THREE.Vector3(), cp = new THREE.Vector3(), away = new THREE.Vector3(), goal = new THREE.Vector3();
   function touchFish(a, s, dt){   // the hand model is solid: the fish swims round it, and if it is really touched it thrashes
@@ -573,7 +588,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (st.phase === 'scan'){ const m = aim(); $('arAim').textContent = m ? `เล็งที่${xr.on ? 'พื้นผิว' : 'พื้น'}ห่างประมาณ ${m.d.toFixed(1)} ม.` : xr.on ? '🔎 ขยับมือถือช้า ๆ ให้เห็นพื้นหรือผนังจนมีวงกลมสีฟ้าขึ้น' : '⬇️ ก้มกล้องลงเล็งที่พื้น (ตรงที่พื้นชนผนัง/ขาเฟอร์นิเจอร์)'; if (xr.on && st.frame % 30 === 0) markCount(); }
     if (st.phase === 'swim'){ updateHand(Math.min(dt, .05)); swim(Math.min(dt, .05)); } else if (hMesh) hMesh.visible = false;
     R.render(scene, cam);
-    if (xr.on && st.touch && hand.src === 'xrcam' && st.phase === 'swim' && st.frame % 4 === 0){ try { readXRHand(); } catch (e){ console.warn('hand', e); setHandSrc('virtual'); } }   // read the camera after drawing, so three.js state is never disturbed mid-frame
+    if (xr.on && st.touch && hand.src === 'xrcam' && st.phase === 'swim' && st.frame % 4 === 0){ try { if (readXRHand()) hand.nocam = 0; else if (++hand.nocam > 20){ hand.why = 'WebXR ไม่ส่งภาพกล้องมาให้อ่าน'; setHandSrc('virtual'); } } catch (e){ console.warn('hand', e); hand.why = 'อ่านภาพกล้องไม่สำเร็จ (' + (e.message || e) + ')'; setHandSrc('virtual'); } }   // read the camera after drawing, so three.js state is never disturbed mid-frame
   }
   function leave(){ if (xr.s){ try { xr.s.end(); } catch { exit(); } } else exit(); }
   function exit(){
