@@ -456,6 +456,28 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
     <div class="muted">แตะที่ตัวปลาเพื่อดูชื่อและขนาดจริง · ปลาไม่ถูกจำกัดด้วยสิ่งของจริง เว้นแต่ปักจุดขอบไว้</div>
   </div>
 </div>
+<div id="arLinkModal" class="modal"><div class="card" style="width:min(560px,95vw)">
+  <h2><span>📷 AR ในห้องจริง · เชื่อมโทรศัพท์ก่อน</span><button class="sm" id="arLinkClose">✕</button></h2>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+    <canvas id="arQR" style="display:none;width:150px;height:150px;border-radius:10px;image-rendering:pixelated"></canvas>
+    <div style="flex:1;min-width:200px;line-height:1.6">
+      <b>1.</b> สแกน QR ด้วยโทรศัพท์ (ล็อกอิน Claude บัญชีเดียวกับคอมเครื่องนี้)<br>
+      <b>2.</b> บนโทรศัพท์กด <b>📷 เริ่ม AR</b> แล้วอนุญาตกล้องหลัง<br>
+      <b>3.</b> หันโทรศัพท์รอบตัวเพื่อสแกนห้อง แล้วกดปล่อยปลา ปลาจะว่ายรอบตัวคุณตามขนาดจริง
+      <div class="muted" id="arUrl" style="word-break:break-all;margin-top:6px"></div>
+    </div>
+  </div>
+  <div id="arLinkMsg" style="margin-top:10px;min-height:20px;font-weight:700"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button id="arResend" class="warm">📤 ส่งปลาไปโทรศัพท์อีกครั้ง</button><button id="arCopy">📋 คัดลอกลิงก์</button><button id="arHere">📷 ลองบนเครื่องนี้ (เว็บแคม)</button></div>
+  <div class="muted" style="margin-top:6px">ข้อมูลปลาที่ส่งเก็บในพื้นที่ส่วนตัวของบัญชีคุณ คนอื่นมองไม่เห็น</div>
+</div></div>
+<div id="arStart" class="modal"><div class="card" style="width:min(420px,92vw);text-align:center;line-height:1.7">
+  <div style="font-size:54px">📷</div><h2 style="justify-content:center">AR ปลาว่ายรอบตัว</h2>
+  <div>แตะปุ่มแล้วอนุญาตกล้องหลัง ถือโทรศัพท์หันรอบห้อง ปลาจะว่ายรอบตัวคุณตามขนาดจริง</div>
+  <div id="arStartSrc" style="margin-top:10px;font-weight:700"></div>
+  <button id="arStartGo" class="big warm" style="margin-top:12px;font-size:20px;padding:14px 26px">📷 เริ่ม AR</button>
+  <div style="margin-top:8px"><button class="sm" id="arStartLocal">ใช้ปลาในเครื่องนี้แทน</button></div>
+</div></div>
 <div id="aqUI">
   <div id="aqTop" class="panel"><b>🐠 อควาเรียมอุโมงค์</b> <span id="aqSec"></span><div id="aqSrc" class="muted"></div><div id="aqPair"></div></div>
   <div id="aqBar" class="panel">

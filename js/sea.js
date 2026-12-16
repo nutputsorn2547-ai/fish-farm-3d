@@ -1269,10 +1269,10 @@ const aq = initAquarium({ R, snapshot: aqSnapshot, simTick, fdFromURLs: u => fdF
   onExit(){ ctl.enabled = true; R.setPixelRatio(Math.min(devicePixelRatio, Q.pr)); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); R.setSize(innerWidth, innerHeight); } });
 $('aqBtn').onclick = () => aq.enter();
 // 📷 AR: fish swim around you over the rear camera (the sea itself pauses meanwhile)
-const ar = initAR({ snapshot: aqSnapshot, toast,
+const ar = initAR({ snapshot: aqSnapshot, toast, cloud: aq.cloud,
   onEnter(){ ctl.enabled = false; setTool(null); if (multiMode) setMultiMode(false); document.querySelectorAll('.modal').forEach(m => m.style.display = 'none'); },
   onExit(){ ctl.enabled = true; last = performance.now(); } });
-$('arBtn').onclick = () => { if (aq.active) return; ar.enter(); };
+$('arBtn').onclick = () => { if (aq.active) return; ar.press(); };   // computer: connect the phone first · phone: straight in
 /* ===================== save / load (older tank & ocean saves move into the sea) ===================== */
 let saving = false, ready = false, again = false;
 const brokenRecs = [];   // fish records that could not be loaded this time: kept in the save untouched, never silently deleted
@@ -1631,4 +1631,4 @@ function newDay(){
   extras.tick(); save();
 }
 clockText(); setQMode(qMode);
-load().then(() => { requestAnimationFrame(loop); if (/^#vr/.test(location.hash)) aq.deep(); });   // scanned the QR: straight into the aquarium
+load().then(() => { requestAnimationFrame(loop); if (/^#vr/.test(location.hash)) aq.deep(); else if (/^#ar/.test(location.hash)) ar.deepLink(); });   // scanned the QR: straight into the aquarium

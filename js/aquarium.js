@@ -23,7 +23,7 @@ export function initAquarium(D){            // D: { R, snapshot(), fdFromURLs(ur
   scene.add(new THREE.HemisphereLight(0x8fe9ff, 0x01121a, .75));
   const sun = new THREE.DirectionalLight(0xe6fdff, 1.7); sun.position.set(6, 30, 10); scene.add(sun);
   const st = { active: false, x: 0, z: 0, yaw: -Math.PI/2, pitch: 0, walk: 0, auto: false, autoDir: 1, gyro: false, vr: false, deep: false, src: 'local', len: AQ_LEN, x0: -AQ_LEN/2, x1: AQ_LEN/2, building: 0 };
-  let world = null, secs = [], fish = [], bubbles = null, Tm = 0, syncT = 0, snap = null, cloudMeta = null;
+  let world = null, secs = [], fish = [], bubbles = null, Tm = 0, syncT = 0, snap = null, cloudMeta = null, arOn = false;   // arOn: this phone is in AR mode (the computer sees it)
 
   /* ---------- small helpers ---------- */
   const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
@@ -524,7 +524,7 @@ float caus(vec2 p, float t){ vec2 q = p; float c = 0.; for (int i = 0; i < 3; i+
   const partner = () => partnerAs(headset() ? ['pc', 'sea'] : ['vr']);
   const r4 = v => Math.round(v*1e4)/1e4;
   function sendPresence(force){ if (!link.room) return; const now = performance.now(); if (!force && now - link.lastSend < 66) return;
-    const p = !st.active ? { aq: 'sea', x: null, z: null, yaw: null, pitch: null, q: null }
+    const p = !st.active ? { aq: arOn ? 'ar' : 'sea', x: null, z: null, yaw: null, pitch: null, q: null }
       : headset() ? { aq: 'vr', x: null, yaw: null, pitch: null, q: xr.on ? cam.getWorldQuaternion(wq).toArray().map(r4) : st.gyro && ori ? cam.quaternion.toArray().map(r4) : null }
       : { aq: 'pc', x: r4(st.x), z: r4(st.z || 0), yaw: r4(st.yaw), pitch: r4(st.pitch), q: null };
     const js = JSON.stringify(p); if (!force && js === link.lastP) return; link.lastSend = now; link.lastP = js;
@@ -631,5 +631,8 @@ float caus(vec2 p, float t){ vec2 q = p; float c = 0.; for (int i = 0; i < 3; i+
   $('aqMirUI').addEventListener('pointerdown', e => e.stopPropagation());
   $('aqLink').onclick = openLink;
   $('aqExit').onclick = exit;
-  return { enter, exit, frame, deep, get active(){ return st.active; }, get xr(){ return xr.on; } };
+  // used by the AR mode: the computer sends its fish through the cloud, the phone reads them and says it is in AR
+  const cloud = { publish, check: cloudCheck, meta: () => cloudMeta, design: k => designFD({ designs: {} }, k), pubState: () => pub, phoneOnline: () => !!partnerAs(['ar']),
+    setAr: v => { arOn = v; roomJoin(); sendPresence(true); setTimeout(() => sendPresence(true), 1500); } };
+  return { enter, exit, frame, deep, cloud, get active(){ return st.active; }, get xr(){ return xr.on; } };
 }

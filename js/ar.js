@@ -13,7 +13,7 @@ const fmtLen = m => m < 1 ? `${Math.round(m*100)} ซม.` : `${m.toFixed(m < 10
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export function initAR(D){            // D: { snapshot(), toast(html, _, ms), onEnter(), onExit() }
-  const st = { active: false, phase: 'off', h: 1.4, scale: 1, count: 14, cam: false, gyro: false, yaw: 0, pitch: 0, lfov: 66, T: 0, marks: [], build: 0, err: '' };
+  const st = { active: false, phase: 'off', h: 1.4, scale: 1, count: 14, cam: false, gyro: false, yaw: 0, pitch: 0, lfov: 66, T: 0, marks: [], build: 0, err: '', src: 'local' };   // src: 'local' = this device's sea · 'cloud' = the fish the computer sent
   let R = null, scene = null, cam = null, stream = null, fish = [], pool = [], nextIdx = 0, snap = null, ori = null, boundLine = null;
   const video = $('arVideo'), canvas = $('arCanvas'), fg = new THREE.Group(), markG = new THREE.Group();
 
@@ -101,8 +101,10 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     return out;
   }
   const ceil = () => st.h + .9;
-  function addFish(rec, idx){
-    const fd = snap.designs[rec.d]?.fd; if (!fd) return false;
+  async function addFish(rec, idx, my){
+    let fd = snap.designs[rec.d]?.fd;
+    if (!fd && st.src === 'cloud'){ try { fd = await D.cloud.design(rec.d); } catch (e){ console.warn(e); } }
+    if (!fd || my !== st.build || !st.active) return false;
     let m; try { m = fishMats(fd, rec.hue); } catch (e){ console.warn(e); return false; }
     const s0 = clamp(rec.len, .06, MAXLEN), grp = new THREE.Group(); grp.rotation.order = 'YZX'; grp.add(m.g);
     for (const ms of m.ms) ms.userData.ar = rec;
@@ -116,14 +118,19 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const n = Math.min(st.count, pool.length);
     while (fish.length < n && nextIdx < pool.length){
       if (my !== st.build || !st.active) return;
-      addFish(pool[nextIdx], nextIdx); nextIdx++; setMsg(`🐟 กำลังเตรียมปลา ${fish.length}/${n}`); await new Promise(r => setTimeout(r, 0));
+      await addFish(pool[nextIdx], nextIdx, my); nextIdx++; setMsg(`🐟 กำลังเตรียมปลา ${fish.length}/${n}`); await new Promise(r => setTimeout(r, 0));
     }
     while (fish.length > n){ const a = fish.pop(); removeFish(a); nextIdx = a.pi; }
     if (my === st.build) setMsg();
   }
   async function populate(){
-    const my = ++st.build; clearFish(); snap = D.snapshot();
-    const all = snap.fish.filter(f => snap.designs[f.d]?.fd); pool = mixed(all);
+    const my = ++st.build; clearFish();
+    if (st.src === 'cloud'){
+      setMsg('☁️ กำลังโหลดปลาที่คอมส่งมา...'); const m = await D.cloud.check(true); if (my !== st.build || !st.active) return;
+      if (!m || !m.fish.length){ pool = []; setMsg(); D.toast('ยังไม่มีปลาที่ส่งมาจากคอม เปิดเกมบนคอมแล้วกดปุ่ม 📷 AR ที่คอมก่อน (ล็อกอินบัญชีเดียวกัน)', null, 8000); return; }
+      snap = { fish: m.fish, designs: {} };
+    } else snap = D.snapshot();
+    const all = snap.fish.filter(f => st.src === 'cloud' || snap.designs[f.d]?.fd); pool = mixed(all);
     $('arN').max = Math.max(1, Math.min(40, pool.length)); if (st.count > +$('arN').max) st.count = +$('arN').max; $('arN').value = st.count; $('arNV').textContent = st.count + ' ตัว';
     if (!pool.length){ D.toast('ยังไม่มีปลาในทะเล สร้างปลาหรือปล่อยปลาตัวอย่างก่อนนะ'); return; }
     await fill(my);
@@ -205,8 +212,8 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arS').value = Math.round(st.scale*100);
 
   /* ---------- enter · frame · exit ---------- */
-  async function enter(){
-    if (st.active) return; st.active = true; D.onEnter(); document.body.classList.add('ar'); document.body.classList.remove('arnocam');
+  async function enter(src = 'local'){
+    if (st.active) return; st.src = src; st.active = true; D.onEnter(); D.cloud.setAr(true); document.body.classList.add('ar'); document.body.classList.remove('arnocam');
     ensureGL(); st.marks = []; st.yaw = 0; st.pitch = 0; st.err = ''; st.frame = 0; ori = null; markCount(); setPhase('boot'); $('arScan').style.display = $('arSwim').style.display = 'none';
     msgBase = ''; setMsg('📷 กำลังขออนุญาตเปิดกล้องและเซ็นเซอร์หมุน...'); $('arStep').textContent = 'ขั้นที่ 1/3 · เปิดกล้อง'; resize();
     const [g, c] = await Promise.all([startGyro(), startCam()]);   // (the sensor permission must be asked straight from the tap on iPhone)
@@ -229,7 +236,41 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (!st.active) return; st.active = false; st.build++; st.phase = 'off'; document.body.classList.remove('ar', 'arnocam');
     removeEventListener('deviceorientation', onOri); ori = null; st.gyro = false; stopCam(); clearFish(); pool = []; snap = null;
     if (R){ for (const c of [...markG.children]) if (c !== boundLine){ markG.remove(c); c.geometry.dispose(); c.material.dispose(); } R.clear(); }
-    D.onExit();
+    D.cloud.setAr(false); D.onExit();
   }
-  return { enter, exit, frame, get active(){ return st.active; } };
+
+  /* ---------- 📲 connect the phone first (computer) · start button (phone) ---------- */
+  const touch = matchMedia('(pointer: coarse)').matches, LINK = 'https://claude.ai/artifact/MKSFjhoLgGRZEiBMKbBRsv#ar';
+  const lm = $('arLinkModal'), sm = $('arStart'); let qrDone = false, linkT = 0;
+  function linkStatus(){
+    if (lm.style.display === 'none'){ clearInterval(linkT); return; }
+    const p = D.cloud.pubState(), m = D.cloud.meta(), on = D.cloud.phoneOnline();
+    const a = p.busy ? `☁️ กำลังส่งปลาไปโทรศัพท์ ${p.prog}` : p.err ? `⚠️ ส่งปลาไม่สำเร็จ (${p.err})` : p.t ? `☁️ ส่งปลาไปแล้ว ${m?.fish?.length ?? ''} ตัว` : '☁️ ยังไม่ได้ส่งปลา';
+    $('arLinkMsg').textContent = a + ' · ' + (on ? '📱 โทรศัพท์เชื่อมแล้ว และอยู่ในโหมด AR' : '⏳ รอโทรศัพท์สแกน QR...');
+  }
+  async function openLink(){
+    lm.style.display = 'flex'; $('arUrl').textContent = LINK; linkStatus(); clearInterval(linkT); linkT = setInterval(linkStatus, 700);
+    D.cloud.publish(true).then(linkStatus);
+    if (qrDone) return;
+    try { const mod = await Promise.race([import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]); const qrcode = mod.default || mod;
+      const q = qrcode(0, 'M'); q.addData(LINK); q.make(); const n = q.getModuleCount(), cs = 6, c = $('arQR'); c.width = c.height = (n + 8)*cs; const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000'; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + 4)*cs, (r + 4)*cs, cs, cs);
+      c.style.display = 'block'; qrDone = true;
+    } catch (e){ console.warn(e); $('arQR').style.display = 'none'; }
+  }
+  const closeLink = () => { lm.style.display = 'none'; clearInterval(linkT); };
+  async function deepLink(){   // the phone scanned the QR
+    sm.style.display = 'flex'; $('arStartSrc').textContent = '☁️ กำลังดูว่าคอมส่งปลามาไหม...';
+    const m = await D.cloud.check(true);
+    $('arStartSrc').textContent = m?.fish?.length ? `☁️ ปลาจากคอม ${m.fish.length} ตัว พร้อมแล้ว` : '☁️ ยังไม่พบปลาจากคอม: เปิดเกมบนคอมแล้วกด 📷 AR ที่คอมก่อน (ล็อกอินบัญชีเดียวกัน) หรือใช้ปลาในเครื่องนี้';
+  }
+  $('arLinkClose').onclick = closeLink;
+  $('arResend').onclick = () => D.cloud.publish(true).then(linkStatus);
+  $('arCopy').onclick = async () => { try { await navigator.clipboard.writeText(LINK); D.toast('📋 คัดลอกลิงก์แล้ว'); } catch { D.toast('คัดลอกไม่ได้ ลองสแกน QR แทน'); } };
+  $('arHere').onclick = () => { closeLink(); enter('local'); };
+  $('arStartGo').onclick = () => { sm.style.display = 'none'; enter('cloud'); };
+  $('arStartLocal').onclick = () => { sm.style.display = 'none'; enter('local'); };
+  // the 📷 button: on a phone go straight in; on a computer connect the phone first
+  function press(){ if (st.active) return; if (touch) enter('local'); else openLink(); }
+  return { press, deepLink, enter, exit, frame, get active(){ return st.active; } };
 }
