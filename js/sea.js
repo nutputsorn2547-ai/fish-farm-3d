@@ -11,6 +11,7 @@ import { kvGet, kvSet, kvDel } from './store.js';
 import { initEditor } from './editor.js';
 import { initExtras } from './extras.js';
 import { initAquarium } from './aquarium.js';
+import { initAR } from './ar.js';
 import { openSculpt } from './sculpt.js';
 
 const MAX = 500, BOUND = 55, DAY_S = 150, MAX_PATCH = 60;
@@ -1267,6 +1268,11 @@ const aq = initAquarium({ R, snapshot: aqSnapshot, simTick, fdFromURLs: u => fdF
   onEnter(){ ctl.enabled = false; setTool(null); if (multiMode) setMultiMode(false); document.querySelectorAll('.modal').forEach(m => m.style.display = 'none'); D.stat('aquarium'); },
   onExit(){ ctl.enabled = true; R.setPixelRatio(Math.min(devicePixelRatio, Q.pr)); cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix(); R.setSize(innerWidth, innerHeight); } });
 $('aqBtn').onclick = () => aq.enter();
+// 📷 AR: fish swim around you over the rear camera (the sea itself pauses meanwhile)
+const ar = initAR({ snapshot: aqSnapshot, toast,
+  onEnter(){ ctl.enabled = false; setTool(null); if (multiMode) setMultiMode(false); document.querySelectorAll('.modal').forEach(m => m.style.display = 'none'); },
+  onExit(){ ctl.enabled = true; last = performance.now(); } });
+$('arBtn').onclick = () => { if (aq.active) return; ar.enter(); };
 /* ===================== save / load (older tank & ocean saves move into the sea) ===================== */
 let saving = false, ready = false, again = false;
 const brokenRecs = [];   // fish records that could not be loaded this time: kept in the save untouched, never silently deleted
@@ -1587,6 +1593,7 @@ function loop(now){
   if (Q.cap && !aq.active && now - last < 1000/Q.cap - 4) return;   // low quality: 30 frames a second is enough
   const w0 = performance.now(); qFrames++;
   const rdt = Math.min(.05, (now - last)/1000); last = now;
+  if (ar.active){ ar.frame(rdt); return; }
   if (aq.xr) return;   // the headset loop runs the sea itself
   const sdt = simTick(rdt);
   if (aq.active){ aq.frame(rdt); uiAcc += rdt; if (uiAcc > 1){ uiAcc = 0; eggBtnText(); clockText(); } return; }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ฟาร์มปลาของฉัน 3D</title>
-<meta name="claude:search" content="A 3D sea food-chain game: draw your own fish, give each one a diet (algae and carrion eaters, small carnivores, large carnivores) and release them into an open sea of up to 100 fish. Fish get hungry, graze algae, hunt prey, breed and die, so the player plants algae, scatters food and catches fish to keep the food chain balanced. Includes a size chart against a person, a collection book of achievements, a photo mode with frames, and share codes.">
+<meta name="claude:search" content="A 3D sea food-chain game with an AR mode that shows the fish swimming around you over the phone's rear camera: draw your own fish, give each one a diet (algae and carrion eaters, small carnivores, large carnivores) and release them into an open sea of up to 100 fish. Fish get hungry, graze algae, hunt prey, breed and die, so the player plants algae, scatters food and catches fish to keep the food chain balanced. Includes a size chart against a person, a collection book of achievements, a photo mode with frames, and share codes.">
 
 <style>
 :root{--bg:#07111d;--panel:rgba(10,24,40,.84);--line:rgba(140,200,255,.18);--txt:#e6f3ff;--mute:#8fb0cc;--acc:#4fd1ff;--acc2:#ffb347;--pink:#ff6fae;--ok:#5ee08a;--bad:#ff6464}
@@ -195,6 +195,23 @@ textarea{font:12px monospace;width:100%;height:90px;color:var(--txt);background:
 .panel.mini>:not(:first-child):not(.colBtn){display:none !important}
 .panel.mini{max-height:none !important;overflow:hidden}
 #side.mini h3{margin-bottom:10px}
+#arVideo,#arCanvas{position:fixed;inset:0;width:100%;height:100%;display:none}
+#arVideo{object-fit:cover;z-index:1;background:#05324a}
+#arCanvas{z-index:2;touch-action:none}
+body.ar #arVideo,body.ar #arCanvas{display:block}
+body.ar.arnocam #arVideo{display:none}
+body.ar.arnocam #arCanvas{background:linear-gradient(#2b8aa8,#0b5574 45%,#021824)}
+body.ar #c3d,body.ar > .panel,body.ar #ocLoad,body.ar #watchBar,body.ar #playHud,body.ar #playPad{display:none!important}
+#arUI{display:none;position:fixed;inset:0;z-index:10;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+body.ar #arUI{display:block}
+#arUI .panel,#arUI button{pointer-events:auto}
+#arTop{top:10px;left:50%;transform:translateX(-50%);padding:7px 14px;text-align:center;max-width:78vw}
+#arX{position:absolute;top:10px;right:10px}
+#arCross{display:none;position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border:2px solid #5fe0ff;border-radius:50%;box-shadow:0 0 0 2px rgba(0,0,0,.35)}
+#arCross:after{content:"";position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#5fe0ff}
+#arAim{display:none;position:absolute;left:50%;top:calc(50% + 36px);transform:translateX(-50%);background:rgba(4,20,32,.75);padding:3px 10px;border-radius:10px;font-size:13px;text-align:center;max-width:90vw}
+.arBar{display:none;position:absolute;bottom:10px;left:50%;transform:translateX(-50%);width:min(560px,96vw);padding:10px;flex-direction:column;gap:8px;max-height:60vh;overflow:auto}
+.arRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.arRow input[type=range]{flex:1;min-width:90px}.arRow .big{flex:1}
 #aqUI{display:none}
 body.aq #aqUI{display:block}
 body.aq > .panel, body.aq #ocLoad{display:none!important}
@@ -288,6 +305,7 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <button class="big" id="watchBtn" title="ย้ายกล้องไปมุมชมปลา แนวปะการังที่ปลาว่ายผ่านและมาวางไข่">🎬 มุมชมปลา</button>
   <button class="big warm" id="playBtn" title="สวมบทบาทเป็นปลาตัวไหนก็ได้ ว่าย วิ่ง กิน นอน ผสมพันธุ์ เลี้ยงลูกเอง">🎮 ร่วมเล่น</button>
   <button class="big" id="aqBtn" title="เดินชมปลาทั้งหมดในอุโมงค์ใต้น้ำ (VR บนมือถือได้)">🐠 อควาเรียม</button>
+  <button class="big warm" id="arBtn" title="เปิดกล้องหลังมือถือ ให้ปลาว่ายรอบตัวในห้องจริงตามขนาดจริง (ไม่ต้องใส่แว่น)">📷 AR ห้องจริง</button>
   <button class="big" data-tool="coral">🪸 วางปะการัง</button>
   <button class="big" data-tool="catch">🎣 จับปลา</button>
   <button class="big" id="lblBtn" title="เปิด/ปิด ป้ายกินพืช-กินเนื้อบนหัวปลา (ปุ่ม L)">🏷️</button>
@@ -419,6 +437,25 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <h2><span>📘 ตั้งค่าสายพันธุ์</span><button class="sm" data-close>✕</button></h2>
   <div class="sgrid" style="width:auto"><div class="slist" id="spList" style="max-height:60vh;overflow:auto"></div><div id="spEdit"></div></div>
 </div></div>
+<video id="arVideo" playsinline muted autoplay></video>
+<canvas id="arCanvas"></canvas>
+<div id="arUI">
+  <div id="arTop" class="panel"><b>📷 AR ปลาว่ายรอบตัว</b> <span id="arStep" class="muted"></span><div id="arMsg" class="muted"></div></div>
+  <button id="arX" class="warm">✕ ออก</button>
+  <div id="arCross"></div><div id="arAim"></div>
+  <div id="arScan" class="panel arBar">
+    <div class="muted"><b>🔎 สแกนห้อง (ไม่ใช้เอไอ)</b> มือถือไม่มีเซนเซอร์วัดระยะ จึงให้เล็งจุดที่พื้นชนผนังหรือขาเฟอร์นิเจอร์แล้วกดปัก โดยหันรอบตัวปักได้หลายจุด จะข้ามก็ได้ ปลาจะว่ายทะลุทุกอย่าง</div>
+    <div class="arRow"><span>🧍 ความสูงมือถือจากพื้น</span><input type="range" id="arH" min="0.2" max="1.8" step="0.05" value="1.4"><b id="arHV">1.40 ม.</b></div>
+    <div class="arRow"><button class="sm" data-arh="1.4">🧍 ยืน</button><button class="sm" data-arh="1.0">🪑 นั่ง</button><button class="sm" data-arh="0.45">🖥️ เหนือโต๊ะ</button><span id="arMarkN" class="muted"></span></div>
+    <div class="arRow"><button id="arMark" class="big">📍 ปักจุดขอบ</button><button id="arUndo">↩️ ลบล่าสุด</button><button id="arGo" class="big warm">🐟 ปล่อยปลา ▶</button></div>
+  </div>
+  <div id="arSwim" class="panel arBar">
+    <div class="arRow"><span>📏 ขนาดปลา</span><input type="range" id="arS" min="10" max="100" step="5" value="100"><b id="arSV">100% (ขนาดจริง)</b></div>
+    <div class="arRow"><span>🐟 จำนวน</span><input type="range" id="arN" min="1" max="40" step="1" value="14"><b id="arNV"></b></div>
+    <div class="arRow"><button id="arRescan">🔎 สแกนห้องใหม่</button><button id="arAgain">🔄 สุ่มปลาชุดใหม่</button></div>
+    <div class="muted">แตะที่ตัวปลาเพื่อดูชื่อและขนาดจริง · ปลาไม่ถูกจำกัดด้วยสิ่งของจริง เว้นแต่ปักจุดขอบไว้</div>
+  </div>
+</div>
 <div id="aqUI">
   <div id="aqTop" class="panel"><b>🐠 อควาเรียมอุโมงค์</b> <span id="aqSec"></span><div id="aqSrc" class="muted"></div><div id="aqPair"></div></div>
   <div id="aqBar" class="panel">
