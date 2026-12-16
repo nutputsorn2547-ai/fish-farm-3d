@@ -722,17 +722,14 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
 
   /* ---------- 📲 connect the phone first (computer) · start button (phone) ---------- */
-  const touch = matchMedia('(pointer: coarse)').matches, LINK = 'https://claude.ai/artifact/MKSFjhoLgGRZEiBMKbBRsv#ar';
+  const touch = matchMedia('(pointer: coarse)').matches, LINK = 'https://nutputsorn2547-ai.github.io/fish-farm-3d/#arcam';
   const lm = $('arLinkModal'), sm = $('arStart'); let qrDone = false, linkT = 0;
   function linkStatus(){
     if (lm.style.display === 'none'){ clearInterval(linkT); return; }
-    const p = D.cloud.pubState(), m = D.cloud.meta(), on = D.cloud.phoneOnline();
-    const a = p.busy ? `☁️ กำลังส่งปลาไปโทรศัพท์ ${p.prog}` : p.err ? `⚠️ ส่งปลาไม่สำเร็จ (${p.err})` : p.t ? `☁️ ส่งปลาไปแล้ว ${m?.fish?.length ?? ''} ตัว` : '☁️ ยังไม่ได้ส่งปลา';
-    $('arLinkMsg').textContent = a + ' · ' + (on ? '📱 โทรศัพท์เชื่อมแล้ว และอยู่ในโหมด AR' : '⏳ รอโทรศัพท์สแกน QR...');
+    $('arLinkMsg').textContent = '📷 สแกน QR แล้วมือถือจะเปิดกล้องจริงทันที (ต้องกดอนุญาตกล้อง) · ใช้ปลาที่เก็บในเบราว์เซอร์มือถือหน้านั้น';
   }
   async function openLink(){
     lm.style.display = 'flex'; $('arUrl').textContent = LINK; linkStatus(); clearInterval(linkT); linkT = setInterval(linkStatus, 700);
-    D.cloud.publish(true).then(linkStatus);
     if (qrDone) return;
     try { const mod = await Promise.race([import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]); const qrcode = mod.default || mod;
       const q = qrcode(0, 'M'); q.addData(LINK); q.make(); const n = q.getModuleCount(), cs = 6, c = $('arQR'); c.width = c.height = (n + 8)*cs; const x = c.getContext('2d');
@@ -742,7 +739,9 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
   const closeLink = () => { lm.style.display = 'none'; clearInterval(linkT); };
   async function deepLink(){   // the phone scanned the QR
-    camOnly = /^#arcam/.test(location.hash); sm.style.display = 'flex'; $('arStartSrc').textContent = '☁️ กำลังตรวจเครื่องและดูว่าคอมส่งปลามาไหม...';
+    camOnly = /^#arcam/.test(location.hash);
+    if (camOnly){ sm.style.display = 'none'; try { await enter('local'); } catch (e){ console.warn(e); } return; }   // QR → straight into the real camera, no extra page or button
+    sm.style.display = 'flex'; $('arStartSrc').textContent = '☁️ กำลังตรวจเครื่องและดูว่าคอมส่งปลามาไหม...';
     await xrReady; const m = await D.cloud.check(true);
     const sup = camOnly ? '📷 โหมดกล้องธรรมดา (จับมือได้) · ต้องอนุญาตกล้องเมื่อเบราว์เซอร์ถาม' : xr.supported ? '✅ เครื่องนี้เปิด AR จริงได้' : '⚠️ เครื่อง/เบราว์เซอร์นี้เปิด AR จริงไม่ได้ (ต้อง Chrome บน Android ที่มี ARCore) จะได้แค่ฉากน้ำหรือถ่ายรูปห้อง';
     $('arStartSrc').textContent = sup + ' · ' + (m?.fish?.length ? `☁️ ปลาจากคอม ${m.fish.length} ตัว พร้อมแล้ว` : '☁️ ยังไม่พบปลาจากคอม: เปิดเกมบนคอมแล้วกด 📷 AR ที่คอมก่อน (ล็อกอินบัญชีเดียวกัน) หรือใช้ปลาในเครื่องนี้');
