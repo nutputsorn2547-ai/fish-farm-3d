@@ -16,7 +16,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 export function initAR(D){            // D: { snapshot(), toast(html, _, ms), onEnter(), onExit(), cloud }
   const st = { active: false, phase: 'off', h: 1.4, scale: 1, count: 14, cam: false, gyro: false, yaw: 0, pitch: 0, lfov: 66, T: 0, frame: 0, build: 0, err: '', src: 'local',
     marks: [], auto: [], planeT: 0, aimHit: null, cx: 0, cz: 0, vx: 0, vy: 1.4, vz: 0, fy: 0, cInit: false,
-    area: 'manual', ceilH: 2.6, touch: false, hd: .6, reach: .6, thumbReq: true };   // area: 'manual' = you mark the floor corners · 'free' = no limit, walk anywhere
+    area: 'manual', ceilH: 2.6, touch: false, hd: .6, reach: .35, thumbReq: true };   // area: 'manual' = you mark the floor corners · 'free' = no limit, walk anywhere
   const xr = { supported: false, on: false, s: null, ref: null, hit: null, floor: true, err: '', view: null, bind: null, camOK: false };
   let xrReady = Promise.resolve(false);
   try { xrReady = (navigator.xr?.isSessionSupported?.('immersive-ar') ?? Promise.resolve(false)).then(v => (xr.supported = !!v)).catch(() => false); } catch {}
@@ -233,7 +233,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
      A see-through hand model, sized to your hand and turned like it, replaces the old ball, so you can judge where it is.
      Fish treat the model as a solid object. 👍 + shaking = feed: 1 shake calls small fish, 2 medium, 4 large. */
   const HW = 80, HH = 60, hand = { has: false, lost: 0, pos: new THREE.Vector3(), q: new THREE.Quaternion(), src: 'virtual', flipY: false, flipX: false, buf: new Uint8Array(HW*HH*4), px: new Uint8ClampedArray(HW*HH*4), err: '',
-    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '' };
+    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '', model: null, learn: null, left: false, pu: .5, pv: .5 };
   // solid spheres of the hand in its own space (metres, palm facing the camera, fingers along +y): palm, finger tips and middles, thumb
   const LS = [[0, 0, 0, .05], [0, .035, 0, .045], [-.033, .1, 0, .013], [-.033, .07, 0, .014], [-.011, .115, 0, .013], [-.011, .08, 0, .014], [.011, .108, 0, .013], [.011, .075, 0, .014], [.033, .09, 0, .012], [.033, .065, 0, .013], [-.075, .035, 0, .015], [-.095, .06, 0, .013]];
   hand.sw = LS.map(() => ({ p: new THREE.Vector3(), r: 0 }));
@@ -253,11 +253,110 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     add(new THREE.CapsuleGeometry(.0115, .045, 4, 8), -.073, .04, .75);                                         // thumb
     hMesh.visible = false; scene.add(hMesh);
   }
-  function skinBlob(px){
-    const N = HW*HH, m = new Uint8Array(N), lab = new Int16Array(N), stack = []; let best = null, id = 0;
-    for (let i = 0; i < N; i++){ const r = px[i*4], g = px[i*4 + 1], b = px[i*4 + 2], y = .299*r + .587*g + .114*b, cb = 128 - .1687*r - .3313*g + .5*b, cr = 128 + .5*r - .4187*g - .0813*b;
-      m[i] = y > 45 && cb > 70 && cb < 115 && cr > 141 && cr < 178 && cr - cb > 32 ? 1 : 0; }   // stricter than the textbook range: warm floors and wood are not skin
-    return blobOf(m);
+  /* ---- learn the hand: put your bare hand in the frame, the game remembers its colour and shape (no AI) and then follows exactly that ---- */
+  const NONE = () => ({ best: null, lab: new Int16Array(HW*HH), bestAny: null });
+  const mk = makeCanvas(HW, HH), FING = [[-.18, -.38], [-.06, -.48], [.06, -.42], [.18, -.3]]; let frKey = '', frLast = '', coreM = null, bgM = null;
+  function handShape(c, cx, cy, S, g, left, arm, col = '#fff'){   // a hand drawn in simple strokes (units: 1 = frame height). g<0 = only the safe middle of it, g>0 = fatter
+    c.save(); c.translate(cx, cy); c.scale(left ? -S : S, S); c.lineCap = 'round'; c.strokeStyle = c.fillStyle = col; const w = Math.max(.02, .105 + g);
+    for (const [x, top] of FING){ c.lineWidth = w; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, top + (g < 0 ? .06 : 0)); c.stroke(); }
+    c.lineWidth = w*1.1; c.beginPath(); c.moveTo(-.22, .12); c.lineTo(-.37, -.08 + (g < 0 ? .04 : 0)); c.stroke();
+    c.fillRect(-.25 - g/2, -.1 - g/2, .5 + g, .38 + g);
+    if (g >= 0) c.fillRect(-.14 - g/2, .25, .28 + g, arm ? 3 : .25);
+    c.restore();
+  }
+  const frameS = () => Math.min(innerHeight*.62, innerWidth*.8/.85);
+  function frameMasks(){   // which of the 80x60 pixels lie inside the hand frame (core), and which are surely NOT hand (bg: outside the frame and not the arm coming up into it)
+    const key = innerWidth + 'x' + innerHeight + hand.left; if (key === frKey && coreM) return; frKey = key;
+    const W = innerWidth, H = innerHeight, c = mk.getContext('2d', { willReadFrequently: true });
+    const run = (g, arm) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, HW, HH); c.setTransform(HW/W, 0, 0, HH/H, 0, 0); handShape(c, W/2, H/2, frameS(), g, hand.left, arm); const d = c.getImageData(0, 0, HW, HH).data, m = new Uint8Array(HW*HH); for (let i = 0; i < m.length; i++) m[i] = d[i*4 + 3] > 160 ? 1 : 0; return m; };
+    coreM = run(-.06, false); const o = run(.14, true); bgM = new Uint8Array(o.length); for (let i = 0; i < o.length; i++) bgM[i] = o[i] ? 0 : 1;
+  }
+  function drawFrame(on, good){
+    const cv = $('arFrameCv'); if (!cv) return; if (!on){ cv.style.display = 'none'; frLast = ''; return; }
+    const W = innerWidth, H = innerHeight, key = W + 'x' + H + (good ? 'g' : 'n') + hand.left; cv.style.display = 'block'; if (key === frLast) return; frLast = key;
+    cv.width = W; cv.height = H; const c = cv.getContext('2d'), S = frameS(), col = good ? '#7dffa0' : '#5fe0ff';
+    c.shadowColor = col; c.shadowBlur = 20; c.globalAlpha = .9; handShape(c, W/2, H/2, S, .03, hand.left, false, col);
+    c.shadowBlur = 0; c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; handShape(c, W/2, H/2, S, -.005, hand.left, false);
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = .13; handShape(c, W/2, H/2, S, -.005, hand.left, false, col);
+  }
+  const ecc = c => { const cx = c.sx/c.n, cy = c.sy/c.n, a = c.sxx/c.n - cx*cx, b = c.syy/c.n - cy*cy, d = c.sxy/c.n - cx*cy, rt = Math.sqrt(4*d*d + (a - b)**2), l1 = (a + b + rt)/2, l2 = (a + b - rt)/2; return Math.sqrt(Math.max(0, l2)/Math.max(1e-6, l1)); };   // 1 = round, 0 = a line
+  function labelAll(m){   // every connected group of 1s, with its pixel count and moments
+    const N = HW*HH, lab = new Int16Array(N), stack = [], cs = []; let id = 0;
+    for (let s = 0; s < N; s++){
+      if (!m[s] || lab[s]) continue; id++; const c = { id, n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0 }; stack.length = 0; stack.push(s); lab[s] = id;
+      while (stack.length){ const p = stack.pop(), x = p % HW, y = (p/HW) | 0; c.n++; c.sx += x; c.sy += y; c.sxx += x*x; c.syy += y*y; c.sxy += x*y;
+        if (x > 0 && m[p - 1] && !lab[p - 1]){ lab[p - 1] = id; stack.push(p - 1); }
+        if (x < HW - 1 && m[p + 1] && !lab[p + 1]){ lab[p + 1] = id; stack.push(p + 1); }
+        if (y > 0 && m[p - HW] && !lab[p - HW]){ lab[p - HW] = id; stack.push(p - HW); }
+        if (y < HH - 1 && m[p + HW] && !lab[p + HW]){ lab[p + HW] = id; stack.push(p + HW); } }
+      cs.push(c);
+    }
+    return { lab, cs };
+  }
+  const mah = (M, cb, cr) => { const a = cb - M.cb, b = cr - M.cr; return M.inv[0]*a*a + 2*M.inv[1]*a*b + M.inv[2]*b*b; };
+  function modelMask(){   // pixels whose colour is close to the learned hand colour
+    const M = hand.model, px = hand.px, N = HW*HH, m = new Uint8Array(N), T2 = M.T*M.T;
+    for (let i = 0; i < N; i++){ const o = i*4, r = px[o], g = px[o + 1], b = px[o + 2], y = .299*r + .587*g + .114*b;
+      m[i] = Math.abs(y - M.y) < M.yTol && mah(M, 128 - .1687*r - .3313*g + .5*b, 128 + .5*r - .4187*g - .0813*b) < T2 ? 1 : 0; }
+    const o = new Uint8Array(N); for (let i = 0; i < N; i++) if (m[i]){ const x = i % HW; if ((x > 0 && m[i - 1]) + (x < HW - 1 && m[i + 1]) + (i >= HW && m[i - HW]) + (i < N - HW && m[i + HW]) >= 2) o[i] = 1; }   // drop lonely specks
+    return o;
+  }
+  function pickHand(m){   // among the groups of hand-coloured pixels: the one with a believable size and shape, and near where the hand was a moment ago
+    const { lab, cs } = labelAll(m), M = hand.model, N = HW*HH; let best = null, bs = 0;
+    for (const c of cs){ if (c.n < 30 || c.n > N*.7) continue; const r = Math.sqrt(c.n/M.n0); if (r < .2 || r > 4.5) continue;
+      let sc = Math.sqrt(c.n)*Math.exp(-1.2*Math.abs(ecc(c) - M.ecc0));
+      if (hand.has && Math.hypot((c.sx/c.n + .5)/HW - hand.pu, (c.sy/c.n + .5)/HH - hand.pv) < .22) sc *= 1.6;
+      if (sc > bs){ bs = sc; best = c; } }
+    return { best: best && { n: best.n, id: best.id, u: (best.sx/best.n + .5)/HW, v: (best.sy/best.n + .5)/HH }, lab, bestAny: best };
+  }
+  function trackBlob(){ if (hand.learn){ learnStep(); return NONE(); } if (!hand.model) return NONE(); return pickHand(modelMask()); }
+  function learnStep(){   // while you hold your hand in the frame: is the inside of the frame one steady colour? keep samples of it (and of everything outside it)
+    const L = hand.learn, now = performance.now(), px = hand.px, N = HW*HH; frameMasks();
+    const cb = [], cr = []; for (let i = 0; i < N; i++) if (coreM[i]){ const o = i*4, r = px[o], g = px[o + 1], b = px[o + 2]; cb.push(128 - .1687*r - .3313*g + .5*b); cr.push(128 + .5*r - .4187*g - .0813*b); }
+    if (cb.length < 20) return; const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1], mb = med(cb), mr = med(cr); let ok = 0;
+    for (let k = 0; k < cb.length; k++) if (Math.abs(cb[k] - mb) < 10 && Math.abs(cr[k] - mr) < 10) ok++;
+    L.fit = ok/cb.length;
+    if (L.fit >= .65){
+      if (!L.hold) L.hold = now;
+      for (let i = 0; i < N; i++){ const o = i*4, r = px[o], g = px[o + 1], b = px[o + 2], y = .299*r + .587*g + .114*b, cbb = 128 - .1687*r - .3313*g + .5*b, crr = 128 + .5*r - .4187*g - .0813*b;
+        if (coreM[i]){ if (i % 3 === 0 && Math.abs(cbb - mb) < 12 && Math.abs(crr - mr) < 12 && L.cs.length < 4500) L.cs.push(y, cbb, crr); }
+        else if (bgM[i] && i % 5 === 0 && L.bs.length < 9000) L.bs.push(y, cbb, crr); }
+    } else { L.hold = 0; L.cs.length = 0; L.bs.length = 0; }
+    L.sec = L.hold ? Math.max(0, Math.ceil((2500 - (now - L.hold))/1000)) : 3; drawFrame(true, L.fit >= .65);
+    if (L.hold && now - L.hold >= 2500) finishLearn();
+  }
+  function fitModel(cs, bs){   // flat [y,cb,cr,...] samples of the hand and of the background -> a colour model (mean, spread, how tight) or why not
+    let S = []; for (let i = 0; i < cs.length; i += 3) S.push([cs[i], cs[i + 1], cs[i + 2]]); if (S.length < 60) return { err: 'few' };
+    let M = null;
+    for (let pass = 0; pass < 3; pass++){
+      let my = 0, mb = 0, mr = 0; for (const s of S){ my += s[0]; mb += s[1]; mr += s[2]; } my /= S.length; mb /= S.length; mr /= S.length;
+      let c11 = 0, c12 = 0, c22 = 0, vy = 0; for (const s of S){ const a = s[1] - mb, b = s[2] - mr; c11 += a*a; c12 += a*b; c22 += b*b; vy += (s[0] - my)**2; }
+      c11 = Math.max(16, c11/S.length); c12 /= S.length; c22 = Math.max(16, c22/S.length); const det = Math.max(1e-3, c11*c22 - c12*c12);
+      M = { y: my, cb: mb, cr: mr, inv: [c22/det, -c12/det, c11/det], yTol: clamp(3*Math.sqrt(vy/S.length) + 12, 32, 80), T: 3 };
+      if (pass < 2){ S = S.filter(s => mah(M, s[1], s[2]) < 6); if (S.length < 40) return { err: 'few' }; }
+    }
+    const frac = (arr, T) => { let n = 0, h = 0; for (let i = 0; i < arr.length; i += 3){ n++; if (Math.abs(arr[i] - M.y) < M.yTol && mah(M, arr[i + 1], arr[i + 2]) < T*T) h++; } return n ? h/n : 0; };
+    let T = 0; for (let t = 3.4; t >= 1.39; t -= .2) if (frac(bs, t) <= .03){ T = t; break; }   // as loose as possible while the background still stays out
+    const tight = !T; if (!T) T = 1.4; M.T = T;
+    return { M, hf: frac(cs, T), bf: frac(bs, T), tight };
+  }
+  function applyRef(){ if (!hand.ref) return; const tan = xr.on && xr.view ? xr.view.tanH : Math.tan(cam.fov*Math.PI/360)*cam.aspect; hand.hs = clamp(hand.ref*2*tan*st.reach/.13, .6, 1.6); }
+  function finishLearn(){
+    const L = hand.learn; hand.learn = null; drawFrame(false); hand.m = '';
+    const r = fitModel(L.cs, L.bs), fail = t => { hand.model = null; hand.has = false; D.toast(t, null, 6000); setHandMsg(); };
+    if (r.err) return fail('⚠️ เรียนรู้ไม่สำเร็จ: เห็นสีในกรอบน้อยเกินไป ลองใหม่ในที่สว่าง ๆ');
+    if (r.bf > .2) return fail('⚠️ สีของมือคล้ายฉากหลังมากเกินไป (ปนกัน ' + Math.round(r.bf*100) + '%) ลองหันไปหาฉากหลังที่สีต่างจากมือ เช่น ผนังขาวหรือโต๊ะสีเข้ม แล้วเรียนรู้ใหม่');
+    if (r.hf < .5) return fail('⚠️ สีในกรอบไม่นิ่งพอ วางมือให้เต็มกรอบและค้างไว้นิ่ง ๆ แล้วลองใหม่');
+    hand.model = r.M; const { lab, cs } = labelAll(modelMask()), ov = new Map();
+    for (let i = 0; i < HW*HH; i++) if (coreM[i] && lab[i]) ov.set(lab[i], (ov.get(lab[i]) || 0) + 1);
+    let bid = 0, bo = 0; for (const [k, v] of ov) if (v > bo){ bo = v; bid = k; } const c = cs.find(q => q.id === bid);
+    if (!c || c.n < 30) return fail('⚠️ จับก้อนมือในกรอบไม่ติด ลองเรียนรู้ใหม่');
+    const bs = blobStats({ best: { id: bid }, lab }); hand.model.n0 = c.n; hand.model.ecc0 = ecc(c); hand.ref = Math.sqrt(bs.n)/HW; applyRef(); hand.has = false; hand.lost = 9;
+    D.toast(`✅ จำมือคุณแล้ว (สีตรง ${Math.round(r.hf*100)}% · ฉากหลังปนแค่ ${Math.round(r.bf*100)}%)${r.tight ? ' · ฉากหลังสีใกล้มือ จึงตั้งให้เข้มงวดเป็นพิเศษ' : ''} · ชูมือเข้ากล้องได้เลย`, null, 5000);
+  }
+  function startLearn(){
+    if (hand.src === 'virtual' || hand.src === 'xrdepth') return D.toast(hand.src === 'xrdepth' ? 'เครื่องนี้ใช้เซนเซอร์ระยะ ไม่มีภาพสีให้เรียนรู้มือ' : 'โหมดนี้ไม่มีภาพกล้องให้เรียนรู้มือ');
+    frameMasks(); hand.learn = { fit: 0, hold: 0, sec: 3, cs: [], bs: [] }; hand.model = null; hand.has = false; hand.lost = 9; hand.m = ''; drawFrame(true, false); setHandMsg();
   }
   function blobOf(m){   // the biggest connected group of 1s in an 80x60 mask
     const N = HW*HH, lab = new Int16Array(N), stack = []; let best = null, id = 0;
@@ -273,8 +372,8 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     return { best: best && best.n >= 45 && best.n <= N*.6 ? best : null, lab, bestAny: best };
   }
   function showPrev(blob){
-    if (!hPrev) hPrev = $('arHandPrev'); if (!hPrev) return; const x = hPrev.getContext('2d'), im = x.createImageData(HW, HH), id = blob.best?.id;
-    for (let i = 0; i < HW*HH; i++){ const o = i*4, on = id && blob.lab[i] === id; im.data[o] = on ? 80 : hand.px[o]*.5; im.data[o + 1] = on ? 255 : hand.px[o + 1]*.5; im.data[o + 2] = on ? 120 : hand.px[o + 2]*.5; im.data[o + 3] = 255; }
+    if (!hPrev) hPrev = $('arHandPrev'); if (!hPrev) return; const x = hPrev.getContext('2d'), im = x.createImageData(HW, HH), id = blob.best?.id, core = hand.learn && coreM;
+    for (let i = 0; i < HW*HH; i++){ const o = i*4, on = id && blob.lab[i] === id, t = core && core[i]; im.data[o] = on ? 80 : t ? 70 : hand.px[o]*.5; im.data[o + 1] = on ? 255 : t ? 200 : hand.px[o + 1]*.5; im.data[o + 2] = on ? 120 : t ? 255 : hand.px[o + 2]*.5; im.data[o + 3] = 255; }
     x.putImageData(im, 0, 0);
   }
   function orient(src, bottomUp){   // put the 80x60 picture upright, whichever way it arrived
@@ -329,13 +428,12 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const now = performance.now();
     if (!blob.best){ hand.lost++; if (hand.lost > 6) hand.has = false; return; }
     hand.lost = 0; const bs = blobStats(blob), frac = Math.sqrt(bs.n)/HW;
-    if (hand.cal) hand.cal.s.push({ f: frac, t: tanH });
     let d = depthM ? depthM : hand.ref ? clamp(st.reach*hand.ref/frac, .15, 1.6) : clamp(.13/(frac*2*tanH), .25, 1.4);   // depth sensor: the real distance. Otherwise: arm's length / how much smaller than at arm's length
     if (depthM){ const side = frac*2*tanH*depthM; hand.hs = lerp(hand.hs, clamp(side/.13, .6, 1.6), .2); }   // hand size follows from distance and apparent size
     viewRay(bs.u*2 - 1, 1 - bs.v*2); if (depthM) d = depthM/Math.max(.3, rayCos);   // the sensor measures along the view direction, the ray is slanted
     const p = rayO.clone().addScaledVector(rayD, d);
     if (!hand.has){ hand.pos.copy(p); hand.ang = bs.ang; hand.has = true; } else { hand.pos.lerp(p, .55); let da = bs.ang - hand.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); hand.ang += da*.5; }
-    hand.thumb = bs.thumb; hand.dist = d; gesture(bs.u, bs.v, bs.thumb, now);
+    hand.thumb = bs.thumb; hand.dist = d; hand.pu = bs.u; hand.pv = bs.v; gesture(bs.u, bs.v, bs.thumb, now);
   }
   function readVideoHand(){
     if (!st.cam || !video.videoWidth) return false;
@@ -343,7 +441,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const vw = video.videoWidth, vh = video.videoHeight, sa = innerWidth/innerHeight, va = vw/vh; let sx = 0, sy = 0, sw = vw, sh = vh;   // the part of the video that is on screen
     if (va > sa){ sw = vh*sa; sx = (vw - sw)/2; } else { sh = vw/sa; sy = (vh - sh)/2; }
     hCtx.drawImage(video, sx, sy, sw, sh, 0, 0, HW, HH); orient(hCtx.getImageData(0, 0, HW, HH).data, false);
-    const blob = skinBlob(hand.px); showPrev(blob); handFromBlob(blob, Math.tan(cam.fov*Math.PI/360)*cam.aspect); return true;
+    const blob = trackBlob(); showPrev(blob); handFromBlob(blob, Math.tan(cam.fov*Math.PI/360)*cam.aspect); return true;
   }
   const dep = new Float32Array(HW*HH);
   function readDepthHand(f){   // depth sensor (no camera picture needed): the nearest thing within arm's reach is the hand
@@ -374,19 +472,13 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     gl.useProgram(hGL.p); gl.bindVertexArray(hGL.vao); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.bindSampler(0, hGL.sm); gl.uniform1i(hGL.loc, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, HW, HH, gl.RGBA, gl.UNSIGNED_BYTE, hand.buf);
     gl.bindSampler(0, null); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); R.resetState();   // give the GL state back to three.js
-    orient(hand.buf, true); const blob = skinBlob(hand.px); showPrev(blob); handFromBlob(blob, xr.view ? xr.view.tanH : .8); return true;
+    orient(hand.buf, true); const blob = trackBlob(); showPrev(blob); handFromBlob(blob, xr.view ? xr.view.tanH : .8); return true;
   }
   function updateSpheres(){ for (let i = 0; i < LS.length; i++){ const l = LS[i], w = hand.sw[i]; w.p.set(l[0], l[1], l[2]).multiplyScalar(hand.hs).applyQuaternion(hand.q).add(hand.pos); w.r = l[3]*hand.hs; } }
   function updateHand(dt){
     if (!st.touch) return; ensureHandMesh(); const now = performance.now(), real = st.frame % 4 === 0;
     if (hand.src === 'video'){ if (real && !readVideoHand()) setHandSrc('virtual'); }
     if (hand.src === 'virtual'){ viewRay(0, 0); hand.pos.copy(rayO).addScaledVector(rayD, st.hd); hand.has = true; hand.ang = 0; hand.dist = st.hd; }
-    if (hand.cal && now >= hand.cal.end){   // calibration finished: the median size of the hand at arm's length
-      const S = hand.cal.s.map(x => x.f).sort((a, b) => a - b); hand.cal = null;
-      if (S.length < 5){ hand.calMsg = ''; D.toast('⚠️ ไม่เห็นมือพอ ลองใหม่: ยื่นมือเปล่า ๆ สุดแขนให้อยู่กลางภาพ ในที่สว่าง', null, 4500); }
-      else { const f = S[S.length >> 1]; hand.ref = f; const tan = (xr.on && xr.view ? xr.view.tanH : Math.tan(cam.fov*Math.PI/360)*cam.aspect), side = f*2*tan*st.reach; hand.hs = clamp(side/.13, .6, 1.6); hand.calMsg = ''; D.toast(`✅ บันทึกแล้ว: มือกว้างราว ${Math.round(side*100)} ซม. ที่ระยะ ${Math.round(st.reach*100)} ซม. จากนี้ขนาดโมเดลมือและระยะจะตรงกับตัวคุณ`, null, 5000); }
-      hand.m = '';
-    }
     if (hand.has){
       const qv = xr.on && xr.view ? xr.view.q : cam.quaternion; hand.q.copy(qv).multiply(rollQ.setFromAxisAngle(ZAX, hand.ang)); updateSpheres();
       hMesh.position.copy(hand.pos); hMesh.quaternion.copy(hand.q); hMesh.scale.setScalar(hand.hs);
@@ -396,29 +488,27 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     for (let i = pel.length - 1; i >= 0; i--){ const p = pel[i]; p.t -= dt; p.v.y -= .05*dt; p.m.position.addScaledVector(p.v, dt); if (p.t <= 0){ scene.remove(p.m); pel.splice(i, 1); } }
     if (real) setHandMsg();
   }
-  function startCal(){
-    if (hand.src === 'virtual') return D.toast('โหมดนี้ไม่มีภาพกล้องให้วัดมือ ใช้แถบ "ระยะมือเสมือน" แทน');
-    hand.cal = { s: [], end: performance.now() + 3500 }; hand.calMsg = '📏 <b>ยื่นมือเปล่า ๆ ให้สุดแขน</b> ฝ่ามือหันเข้าหากล้อง ค้างไว้กลางภาพ 3 วินาที...'; hand.m = ''; setHandMsg();
-  }
   function setHandSrc(s){
-    hand.src = s; hand.has = s === 'virtual'; hand.lost = 0; hand.cal = null; hand.calMsg = ''; hand.m = '';
-    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = v || dp ? 'none' : ''; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
+    hand.src = s; hand.has = s === 'virtual'; hand.lost = 0; hand.cal = null; hand.calMsg = ''; hand.m = ''; hand.learn = null; drawFrame(false);
+    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = v || dp ? 'none' : ''; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
     setHandMsg();
   }
   function setHandMsg(){
-    const h = hand.calMsg ? 'c' + (hand.cal ? Math.ceil((hand.cal.end - performance.now())/1000) : '') : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
-    $('arHandMsg').innerHTML = hand.calMsg ? hand.calMsg + ` (${Math.max(0, Math.ceil((hand.cal.end - performance.now())/1000))})`
+    const real = hand.src === 'video' || hand.src === 'xrcam', h = hand.learn ? 'L' + Math.round(hand.learn.fit*20) + '.' + hand.learn.sec : real && !hand.model ? 'm' : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
+    $('arHandMsg').innerHTML = hand.learn ? `🖐️ <b>วางมือเปล่า ๆ ให้พอดีกรอบบนจอ</b> ฝ่ามือหันเข้ากล้อง ถือห่างราว ${Math.round(st.reach*100)} ซม.<br>${Math.round(hand.learn.fit*100)}% พอดี · ` + (hand.learn.hold ? `<b>ค้างนิ่ง ๆ อีก ${hand.learn.sec} วิ</b>` : 'ขยับจนกรอบเป็นสีเขียว')
+      : real && !hand.model ? '🖐️ ยังไม่รู้จักมือคุณ กด <b>เรียนรู้มือ</b> แล้ววางมือในกรอบ เกมจะจำสีและรูปทรงของสิ่งที่อยู่ในกรอบว่าเป็นมือ'
       : hand.src === 'virtual' ? '🖐️ <b>ตอนนี้ยังไม่ได้ตามมือจริง</b> โมเดลมือจึงค้างอยู่กลางจอ' + (hand.why ? '<br>สาเหตุ: ' + hand.why : '') + '<br>ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
       : hand.src === 'xrdepth' ? (hand.has ? `🖐️ ใช้เซนเซอร์ระยะของเครื่อง · วัตถุที่ใกล้ที่สุด (ควรเป็นมือ) ห่าง <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}<br>ชูมือเปล่า ๆ ไว้ข้างหน้า อย่าให้มีของอื่นใกล้กล้องกว่ามือ` : '🖐️ ใช้เซนเซอร์ระยะของเครื่อง · ยังไม่เห็นมือ ชูมือให้ห่างกล้อง 20–90 ซม. และอย่าให้มีของอื่นใกล้กว่ามือ')
-      : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.ref ? '' : ' (ยังไม่ได้ตั้งค่าแขน กด 📏 เพื่อให้ตรงกับตัวคุณ)'}${hand.thumb ? ' · 👍' : ''}`
-      : '🖐️ ยังไม่เห็นมือ · ชูมือเปล่า ๆ ให้กล้องเห็นชัด ในที่สว่าง ไม่ใส่ถุงมือ' + (hand.ref ? '' : ' · แนะนำกด 📏 ตั้งค่าแขนก่อน');
+      : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}`
+      : '🖐️ ยังไม่เห็นมือ · ชูมือเข้ากล้อง (หาสิ่งที่สีและรูปทรงเหมือนที่เรียนรู้ไว้) · ถ้าจับผิด กดเรียนรู้ใหม่ตรงที่ที่จะเล่น';
   }
   function setTouch(on){
     st.touch = on; $('arTouch').classList.toggle('on', on); $('arHandBox').style.display = on ? 'flex' : 'none'; $('arTouch').textContent = on ? '🖐️ โหมดสัมผัส: เปิด (แตะปิด)' : '🖐️ โหมดสัมผัสปลา';
-    if (!on){ hand.has = false; hand.cal = null; hand.calMsg = ''; if (hMesh) hMesh.visible = false; for (const p of pel) scene.remove(p.m); pel.length = 0; for (const a of fish) a.feedT = 0; return; }
+    if (!on){ hand.has = false; hand.cal = null; hand.calMsg = ''; hand.learn = null; drawFrame(false); if (hMesh) hMesh.visible = false; for (const p of pel) scene.remove(p.m); pel.length = 0; for (const a of fish) a.feedT = 0; return; }
     ensureHandMesh(); hand.nocam = 0; if (xr.on && xr.lastV?.camera) xr.camOK = true;
     hand.why = xr.on ? (xr.camOK || xr.depthOK ? '' : 'เบราว์เซอร์/เครื่องนี้ไม่ให้เกมอ่านทั้งภาพกล้อง (camera-access) และเซนเซอร์ระยะ (depth-sensing) ใน AR') : st.cam ? '' : 'ไม่ได้อยู่ในโหมด AR จริง (WebXR) และหน้านี้เปิดกล้องเองไม่ได้ จึงไม่มีภาพให้หามือ';
     setHandSrc(xr.on && xr.camOK ? 'xrcam' : xr.on && xr.depthOK ? 'xrdepth' : st.cam && !xr.on ? 'video' : 'virtual');
+    if (hand.src === 'video' || hand.src === 'xrcam') startLearn();   // first thing: show the frame and learn the hand
   }
   const fwd = new THREE.Vector3(), cp = new THREE.Vector3(), away = new THREE.Vector3(), goal = new THREE.Vector3();
   function touchFish(a, s, dt){   // the hand model is solid: the fish swims round it, and if it is really touched it thrashes
@@ -503,8 +593,9 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arModeManual').onclick = () => setArea('manual'); $('arModeFree').onclick = () => setArea('free');
   $('arC').oninput = e => { st.ceilH = +e.target.value; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.'; };
   $('arTouch').onclick = () => setTouch(!st.touch);
-  $('arHandCal').onclick = startCal;
-  $('arReach').oninput = e => { st.reach = +e.target.value/100; $('arReachV').textContent = Math.round(st.reach*100) + ' ซม.'; };
+  $('arHandCal').onclick = startLearn;
+  $('arHandLR').onclick = () => { hand.left = !hand.left; $('arHandLR').textContent = hand.left ? '🤚 กรอบมือซ้าย (แตะสลับ)' : '🖐️ กรอบมือขวา (แตะสลับ)'; if (hand.src === 'video' || hand.src === 'xrcam') startLearn(); };
+  $('arReach').oninput = e => { st.reach = +e.target.value/100; $('arReachV').textContent = Math.round(st.reach*100) + ' ซม.'; applyRef(); };
   $('arThumb').onclick = () => { st.thumbReq = !st.thumbReq; $('arThumb').textContent = st.thumbReq ? '👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด' : '👍 ต้องยกนิ้วโป้งตอนเขย่า: ปิด (เขย่ามือเฉย ๆ ก็ได้)'; };
   for (const [id, n] of [['arFeed1', 1], ['arFeed2', 2], ['arFeed4', 4]]) $(id).onclick = () => { if (!st.touch) setTouch(true); feed(n); };
   $('arHandFlip').onclick = () => { if (!hand.flipY && !hand.flipX) hand.flipY = true; else if (hand.flipY && !hand.flipX) hand.flipX = true; else if (hand.flipY) hand.flipY = false; else { hand.flipX = false; } };   // cycles: normal → ⇅ → ⇅+↔ → ↔
@@ -653,5 +744,5 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arStartLocal').onclick = () => { sm.style.display = 'none'; enter('local'); };
   // the 📷 button: on a phone go straight in; on a computer connect the phone first
   function press(){ if (st.active) return; if (touch) enter('local'); else openLink(); }
-  return { press, deepLink, enter, exit, frame, get active(){ return st.active; } };
+  return { _t: { hand, fitModel, modelMask, pickHand, labelAll, blobStats }, press, deepLink, enter, exit, frame, get active(){ return st.active; } };
 }
