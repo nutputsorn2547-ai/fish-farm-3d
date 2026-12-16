@@ -747,7 +747,6 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     $('arStartSrc').textContent = sup + ' · ' + (m?.fish?.length ? `☁️ ปลาจากคอม ${m.fish.length} ตัว พร้อมแล้ว` : '☁️ ยังไม่พบปลาจากคอม: เปิดเกมบนคอมแล้วกด 📷 AR ที่คอมก่อน (ล็อกอินบัญชีเดียวกัน) หรือใช้ปลาในเครื่องนี้');
   }
   $('arLinkClose').onclick = closeLink;
-  $('arResend').onclick = () => D.cloud.publish(true).then(linkStatus);
   $('arCopy').onclick = async () => { try { await navigator.clipboard.writeText(LINK); D.toast('📋 คัดลอกลิงก์แล้ว'); } catch { D.toast('คัดลอกไม่ได้ ลองสแกน QR แทน'); } };
   $('arHere').onclick = () => { closeLink(); enter('local'); };
   $('arStartGo').onclick = () => { sm.style.display = 'none'; enter(camOnly ? 'local' : 'cloud'); };
