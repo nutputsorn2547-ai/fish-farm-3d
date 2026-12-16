@@ -206,9 +206,10 @@ body.ar #c3d,body.ar > .panel,body.ar #ocLoad,body.ar #watchBar,body.ar #playHud
 body.ar #arUI{display:block}
 #arUI .panel,#arUI button{pointer-events:auto}
 #arUI.learning #arTop,#arUI.learning #arSwim > :not(#arHandBox){display:none!important}
-#arUI.learning #arHandBox > .arRow:not(:first-child){display:none!important}
+#arUI.learning #arHandBox > :not(:first-child){display:none!important}
 #arUI.learning #arSwim{padding:6px 10px;max-height:none}
 #arUI.learning #arHandPrev{width:72px!important;height:54px!important}
+#arHandCv{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;display:none}
 #arFrameCv{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;display:none}
 #arTop{top:10px;left:50%;transform:translateX(-50%);padding:7px 14px;text-align:center;max-width:78vw}
 #arX{position:absolute;top:10px;right:10px}
@@ -446,6 +447,7 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
 <video id="arVideo" playsinline muted autoplay></video>
 <canvas id="arCanvas"></canvas>
 <div id="arUI">
+  <canvas id="arHandCv"></canvas>
   <canvas id="arFrameCv"></canvas>
   <div id="arTop" class="panel"><b>📷 AR ปลาว่ายรอบตัว</b> <span id="arStep" class="muted"></span><div id="arMsg" class="muted"></div></div>
   <button id="arX" class="warm">✕ ออก</button>
@@ -472,10 +474,17 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <div id="arSwim" class="panel arBar">
     <div class="arRow"><button id="arTouch" class="big">🖐️ โหมดสัมผัสปลา</button></div>
     <div id="arHandBox" style="display:none;flex-direction:column;gap:6px">
-      <div class="arRow"><canvas id="arHandPrev" width="80" height="60" style="width:120px;height:90px;border-radius:8px;background:#000;display:none"></canvas><div id="arHandMsg" class="muted" style="flex:1;min-width:150px"></div></div>
+      <div class="arRow"><canvas id="arHandPrev" width="80" height="60" style="width:120px;height:90px;border-radius:8px;background:#000;display:none"></canvas><button id="arLearnSkip" class="sm" style="display:none">ยกเลิก</button><div id="arHandMsg" class="muted" style="flex:1;min-width:150px"></div></div>
       <div class="arRow"><span>📏 ระยะมือจากกล้องตอนวางในกรอบ</span><input type="range" id="arReach" min="15" max="80" step="1" value="35"><b id="arReachV">35 ซม.</b></div>
       <div class="arRow"><button id="arCamMode" class="big warm" style="display:none">📷 ใช้กล้องธรรมดา (เพื่อให้จับมือได้)</button></div>
-      <div class="arRow"><button id="arHandCal" class="big warm">🖐️ เรียนรู้มือ: วางมือในกรอบ</button><button id="arHandRot" class="sm">↻ หมุนทิศมือจำลอง 0°</button><button id="arHandLR" class="sm">🖐️ กรอบมือขวา (แตะสลับ)</button><button id="arHandFlip" class="sm">⇅/↔ ปรับทิศภาพมือ</button></div>
+      <div class="arRow"><button id="arHandCal" class="big warm">🖐️ เรียนรู้มือ: วางมือในกรอบ</button><button id="arHandLR" class="sm">🖐️ กรอบมือขวา (แตะสลับ)</button><button id="arHandFlip" class="sm">⇅/↔ ปรับทิศภาพมือ</button></div>
+      <div class="arRow"><button id="arFitBtn" class="sm warm">🛠️ จัดมือจำลองให้ตรงมือจริง</button></div>
+      <div id="arFit" style="display:none;flex-direction:column;gap:4px">
+        <div class="arRow"><span>🔵 ขนาดก้อนที่ปลาชน</span><input type="range" id="arFPS" min="60" max="160" step="1" value="100"></div>
+        <div class="arRow"><span>⬅️➡️ เลื่อนซ้าย/ขวา</span><input type="range" id="arFDX" min="-80" max="80" step="1" value="0"></div>
+        <div class="arRow"><span>⬆️⬇️ เลื่อนขึ้น/ลง</span><input type="range" id="arFDY" min="-80" max="80" step="1" value="0"></div>
+        <div class="arRow"><button id="arFReset" class="sm">รีเซ็ต</button><span class="muted">ปรับแล้วมือจำลองจะขยับตามทันที</span></div>
+      </div>
       <div class="arRow"><button id="arThumb" class="big on">👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด</button></div>
       <div class="arRow"><span class="muted">🍞 ให้อาหาร:</span><button id="arFeed1" class="sm">เล็ก</button><button id="arFeed2" class="sm">กลาง</button><button id="arFeed4" class="sm">ใหญ่</button><span class="muted">หรือยกนิ้วโป้งแล้วเขย่า 1 / 2 / 4 ครั้ง</span></div>
       <div class="arRow"><span>↔️ ระยะมือเสมือน</span><input type="range" id="arHandD" min="20" max="150" step="5" value="60"><b id="arHandDV">60 ซม.</b></div>
@@ -591,6 +600,6 @@ body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body
   <div class="muted" style="margin-top:6px">ปลาจะว่ายเข้าทะเลพร้อมชนิดอาหารเดิม</div>
 </div></div>
 
-<script type="module" src="js/sea.js?v=20261216f"></script>
+<script type="module" src="js/sea.js?v=20261216h"></script>
 </body>
 </html>

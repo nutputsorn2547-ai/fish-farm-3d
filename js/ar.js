@@ -233,10 +233,9 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
      A see-through hand model, sized to your hand and turned like it, replaces the old ball, so you can judge where it is.
      Fish treat the model as a solid object. 👍 + shaking = feed: 1 shake calls small fish, 2 medium, 4 large. */
   const HW = 80, HH = 60, hand = { has: false, lost: 0, pos: new THREE.Vector3(), q: new THREE.Quaternion(), src: 'virtual', flipY: false, flipX: false, buf: new Uint8Array(HW*HH*4), px: new Uint8ClampedArray(HW*HH*4), err: '',
-    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '', model: null, learn: null, left: false, pu: .5, pv: .5, rot: 0 };
-  // solid spheres of the hand in its own space (metres, palm facing the camera, fingers along +y): palm, finger tips and middles, thumb
-  const LS = [[0, 0, 0, .05], [0, .035, 0, .045], [-.033, .1, 0, .013], [-.033, .07, 0, .014], [-.011, .115, 0, .013], [-.011, .08, 0, .014], [.011, .108, 0, .013], [.011, .075, 0, .014], [.033, .09, 0, .012], [.033, .065, 0, .013], [-.075, .035, 0, .015], [-.095, .06, 0, .013]];
-  hand.sw = LS.map(() => ({ p: new THREE.Vector3(), r: 0 }));
+    hs: 1, ref: 0, cal: null, calMsg: '', ang: 0, thumb: false, dist: 0, m: '', model: null, models: [], learn: null, left: false, pu: .5, pv: .5, sk: null, rw: .043, refR: 0, tanH: .8, adj: { ps: 1, fl: 1, ft: 1, dx: 0, dy: 0 } };
+  // the hand is drawn from what the camera really sees: a palm circle and up to five fingers (found in the picture), and each one is a solid thing for the fish
+  const swPool = Array.from({ length: 24 }, () => ({ p: new THREE.Vector3(), r: 0 })); hand.sw = [swPool[0]];
   let hGL = null, hMesh = null, hCtx = null, hPrev = null; const pel = [];
   const hc = makeCanvas(HW, HH), ZAX = new THREE.Vector3(0, 0, 1), rollQ = new THREE.Quaternion();
   const rayO = new THREE.Vector3(), rayD = new THREE.Vector3(); let rayCos = 1;
@@ -244,14 +243,26 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (xr.on && xr.view){ const v = xr.view; rayO.copy(v.p); rayD.set(nx, ny, 1).applyMatrix4(v.inv); rayCos = Math.abs(rayD.z)/rayD.length(); rayD.normalize().applyQuaternion(v.q); }
     else { rayCos = 1; cam.updateMatrixWorld(); rayO.copy(cam.position); rayD.set(nx, ny, .5).unproject(cam).sub(cam.position).normalize(); }
   }
-  function ensureHandMesh(){
-    if (hMesh) return; hMesh = new THREE.Group();
-    const skin = new THREE.MeshBasicMaterial({ color: 0xffd3b5, transparent: true, opacity: .42, depthWrite: false }), edge = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: .22 });
-    const add = (geo, x, y, rz = 0) => { const a = new THREE.Mesh(geo, skin), b = new THREE.Mesh(geo, edge); for (const m of [a, b]){ m.position.set(x, y, 0); m.rotation.z = rz; hMesh.add(m); } };
-    add(new THREE.SphereGeometry(1, 20, 14).scale(.048, .055, .02), 0, .005);                                  // palm
-    for (const [x, len] of [[-.033, .055], [-.011, .065], [.011, .06], [.033, .048]]) add(new THREE.CapsuleGeometry(.0108, len, 4, 8), x, .05 + len/2 + .012);   // four fingers
-    add(new THREE.CapsuleGeometry(.0115, .045, 4, 8), -.073, .04, .75);                                         // thumb
-    hMesh.visible = false; scene.add(hMesh);
+  const hView = { _v: null, set visible(v){ if (v === this._v) return; this._v = v; const c = $('arHandCv'); if (c) c.style.display = v ? 'block' : 'none'; } }, maskCv = makeCanvas(HW, HH), tA = new THREE.Vector3();
+  function ensureHandMesh(){ if (!hMesh) hMesh = hView; }
+  function toWorld(X, Y, dz, out){ viewRay(X/innerWidth*2 - 1, 1 - Y/innerHeight*2); return out.copy(rayO).addScaledVector(rayD, dz/Math.max(.3, rayCos)); }
+  function layoutHand(){   // the solid balls that cover the real hand (screen circles) -> balls in the room at the hand's distance, which the fish bump into
+    const sk = hand.sk; if (!sk) return; const A = hand.adj, d = hand.dist, k = 2*hand.tanH*d/innerWidth, arr = hand.sw; arr.length = 0;
+    for (let i = 0; i < sk.spheres.length && i < 24; i++){ const s = sk.spheres[i], w = swPool[i]; toWorld(s.x + A.dx, s.y + A.dy, d, w.p); w.r = Math.max(.006, s.r*k*A.ps*.95); arr.push(w); }
+    if (arr.length) hand.pos.copy(arr[0].p);
+  }
+  function drawHandView(){   // draws the see-through hand ON the camera picture, exactly where the real hand is: its silhouette + the balls the fish treat as solid
+    const cv = $('arHandCv'); if (!cv) return; const W = innerWidth, H = innerHeight; if (cv.width !== W || cv.height !== H){ cv.width = W; cv.height = H; }
+    const c = cv.getContext('2d'); c.clearRect(0, 0, W, H); const sk = hand.sk; if (!sk) return; const A = hand.adj;
+    if (sk.mask){ c.imageSmoothingEnabled = true; c.drawImage(maskCv, 0, 0, W, H); }
+    c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,.8)'; c.fillStyle = 'rgba(255,255,255,.12)';
+    for (const s of sk.spheres){ c.beginPath(); c.arc(s.x + A.dx, s.y + A.dy, Math.max(3, s.r*A.ps*.95), 0, 7); c.fill(); c.stroke(); }
+    if (hand.dist){ c.font = '700 15px system-ui'; c.fillStyle = '#fff'; c.shadowColor = '#000'; c.shadowBlur = 4; c.fillText(Math.round(hand.dist*100) + ' ซม.', sk.C[0] - 18, sk.C[1] + 5); c.shadowBlur = 0; }
+  }
+  function defaultSk(){   // no camera picture: a fixed hand in the middle of the screen
+    const W = innerWidth, H = innerHeight, tan = xr.on && xr.view ? xr.view.tanH : Math.tan(cam.fov*Math.PI/360)*cam.aspect, R = .043*W/(2*tan*st.hd), sp = [{ x: W/2, y: H/2, r: R }]; hand.tanH = tan;
+    for (const [a, l] of [[-62, 1.8], [-22, 2.6], [-6, 2.9], [10, 2.7], [25, 2.2]]){ const r = a*Math.PI/180; sp.push({ x: W/2 + Math.sin(r)*R*l, y: H/2 - Math.cos(r)*R*l, r: R*.24 }); }
+    return { C: [W/2, H/2], R, spheres: sp, thumb: false, mask: null };
   }
   /* ---- learn the hand: put your bare hand in the frame, the game remembers its colour and shape (no AI) and then follows exactly that ---- */
   const NONE = () => ({ best: null, lab: new Int16Array(HW*HH), bestAny: null });
@@ -264,20 +275,21 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (g >= 0) c.fillRect(-.14 - g/2, .25, .28 + g, arm ? 3 : .25);
     c.restore();
   }
+  const mirrored = () => hand.left !== (hand.learn?.phase === 1);   // turning the hand over puts the thumb on the other side
   const frameS = () => Math.min(innerHeight*.56, innerWidth*.8/.85), frameY = () => innerHeight*.42;
   function frameMasks(){   // which of the 80x60 pixels lie inside the hand frame (core), and which are surely NOT hand (bg: outside the frame and not the arm coming up into it)
-    const key = innerWidth + 'x' + innerHeight + hand.left; if (key === frKey && coreM) return; frKey = key;
+    const key = innerWidth + 'x' + innerHeight + mirrored(); if (key === frKey && coreM) return; frKey = key;
     const W = innerWidth, H = innerHeight, c = mk.getContext('2d', { willReadFrequently: true });
-    const run = (g, arm) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, HW, HH); c.setTransform(HW/W, 0, 0, HH/H, 0, 0); handShape(c, W/2, frameY(), frameS(), g, hand.left, arm); const d = c.getImageData(0, 0, HW, HH).data, m = new Uint8Array(HW*HH); for (let i = 0; i < m.length; i++) m[i] = d[i*4 + 3] > 160 ? 1 : 0; return m; };
+    const run = (g, arm) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, HW, HH); c.setTransform(HW/W, 0, 0, HH/H, 0, 0); handShape(c, W/2, frameY(), frameS(), g, mirrored(), arm); const d = c.getImageData(0, 0, HW, HH).data, m = new Uint8Array(HW*HH); for (let i = 0; i < m.length; i++) m[i] = d[i*4 + 3] > 160 ? 1 : 0; return m; };
     coreM = run(-.06, false); const o = run(.14, true); bgM = new Uint8Array(o.length); for (let i = 0; i < o.length; i++) bgM[i] = o[i] ? 0 : 1;
   }
   function drawFrame(on, good){
     const cv = $('arFrameCv'); if (!cv) return; $('arUI').classList.toggle('learning', !!on); if (!on){ cv.style.display = 'none'; frLast = ''; return; }
-    const W = innerWidth, H = innerHeight, key = W + 'x' + H + (good ? 'g' : 'n') + hand.left; cv.style.display = 'block'; if (key === frLast) return; frLast = key;
+    const W = innerWidth, H = innerHeight, key = W + 'x' + H + (good ? 'g' : 'n') + mirrored(); cv.style.display = 'block'; if (key === frLast) return; frLast = key;
     cv.width = W; cv.height = H; const c = cv.getContext('2d'), S = frameS(), col = good ? '#7dffa0' : '#5fe0ff';
-    c.shadowColor = col; c.shadowBlur = 20; c.globalAlpha = .9; handShape(c, W/2, frameY(), S, .03, hand.left, false, col);
-    c.shadowBlur = 0; c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; handShape(c, W/2, frameY(), S, -.005, hand.left, false);
-    c.globalCompositeOperation = 'source-over'; c.globalAlpha = .13; handShape(c, W/2, frameY(), S, -.005, hand.left, false, col);
+    c.shadowColor = col; c.shadowBlur = 20; c.globalAlpha = .9; handShape(c, W/2, frameY(), S, .03, mirrored(), false, col);
+    c.shadowBlur = 0; c.globalCompositeOperation = 'destination-out'; c.globalAlpha = 1; handShape(c, W/2, frameY(), S, -.005, mirrored(), false);
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = .13; handShape(c, W/2, frameY(), S, -.005, mirrored(), false, col);
   }
   const ecc = c => { const cx = c.sx/c.n, cy = c.sy/c.n, a = c.sxx/c.n - cx*cx, b = c.syy/c.n - cy*cy, d = c.sxy/c.n - cx*cy, rt = Math.sqrt(4*d*d + (a - b)**2), l1 = (a + b + rt)/2, l2 = (a + b - rt)/2; return Math.sqrt(Math.max(0, l2)/Math.max(1e-6, l1)); };   // 1 = round, 0 = a line
   function labelAll(m){   // every connected group of 1s, with its pixel count and moments
@@ -294,14 +306,14 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     return { lab, cs };
   }
   const mah = (M, cb, cr) => { const a = cb - M.cb, b = cr - M.cr; return M.inv[0]*a*a + 2*M.inv[1]*a*b + M.inv[2]*b*b; };
-  function modelMask(){   // pixels whose colour is close to the learned hand colour
-    const M = hand.model, px = hand.px, N = HW*HH, m = new Uint8Array(N), T2 = M.T*M.T;
-    for (let i = 0; i < N; i++){ const o = i*4, r = px[o], g = px[o + 1], b = px[o + 2], y = .299*r + .587*g + .114*b;
-      m[i] = Math.abs(y - M.y) < M.yTol && mah(M, 128 - .1687*r - .3313*g + .5*b, 128 + .5*r - .4187*g - .0813*b) < T2 ? 1 : 0; }
+  function modelMask(){   // pixels whose colour is close to a learned hand colour (back of the hand, palm)
+    const Ms = hand.models, px = hand.px, N = HW*HH, m = new Uint8Array(N);
+    for (let i = 0; i < N; i++){ const o = i*4, r = px[o], g = px[o + 1], b = px[o + 2], y = .299*r + .587*g + .114*b, cb = 128 - .1687*r - .3313*g + .5*b, cr = 128 + .5*r - .4187*g - .0813*b;
+      for (const M of Ms) if (Math.abs(y - M.y) < M.yTol && mah(M, cb, cr) < M.T*M.T){ m[i] = 1; break; } }
     const o = new Uint8Array(N); for (let i = 0; i < N; i++) if (m[i]){ const x = i % HW; if ((x > 0 && m[i - 1]) + (x < HW - 1 && m[i + 1]) + (i >= HW && m[i - HW]) + (i < N - HW && m[i + HW]) >= 2) o[i] = 1; }   // drop lonely specks
     return o;
   }
-  function pickHand(m){   // among the groups of hand-coloured pixels: the one with a believable size and shape, and near where the hand was a moment ago
+    function pickHand(m){   // among the groups of hand-coloured pixels: the one with a believable size and shape, and near where the hand was a moment ago
     const { lab, cs } = labelAll(m), M = hand.model, N = HW*HH; let best = null, bs = 0;
     for (const c of cs){ if (c.n < 30 || c.n > N*.7) continue; const r = Math.sqrt(c.n/M.n0); if (r < .2 || r > 4.5) continue;
       let sc = Math.sqrt(c.n)*Math.exp(-1.2*Math.abs(ecc(c) - M.ecc0));
@@ -309,7 +321,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       if (sc > bs){ bs = sc; best = c; } }
     return { best: best && { n: best.n, id: best.id, u: (best.sx/best.n + .5)/HW, v: (best.sy/best.n + .5)/HH }, lab, bestAny: best };
   }
-  function trackBlob(){ if (hand.learn){ learnStep(); return NONE(); } if (!hand.model) return NONE(); return pickHand(modelMask()); }
+  function trackBlob(){ if (hand.learn){ learnStep(); return NONE(); } if (!hand.models.length) return NONE(); return pickHand(modelMask()); }
   function learnStep(){   // while you hold your hand in the frame: is the inside of the frame one steady colour? keep samples of it (and of everything outside it)
     const L = hand.learn, now = performance.now(), px = hand.px, N = HW*HH; frameMasks();
     const cb = [], cr = []; for (let i = 0; i < N; i++) if (coreM[i]){ const o = i*4, r = px[o], g = px[o + 1], b = px[o + 2]; cb.push(128 - .1687*r - .3313*g + .5*b); cr.push(128 + .5*r - .4187*g - .0813*b); }
@@ -340,36 +352,56 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     const tight = !T; if (!T) T = 1.4; M.T = T;
     return { M, hf: frac(cs, T), bf: frac(bs, T), tight };
   }
-  function applyRef(){ if (!hand.ref) return; const tan = xr.on && xr.view ? xr.view.tanH : Math.tan(cam.fov*Math.PI/360)*cam.aspect; hand.hs = clamp(hand.ref*2*tan*st.reach/.13, .6, 1.6); }
+  function applyRef(){ if (!hand.refR || hand.src === 'xrdepth') return; const tan = xr.on && xr.view ? xr.view.tanH : Math.tan(cam.fov*Math.PI/360)*cam.aspect; hand.rw = hand.refR*2*tan*st.reach/innerWidth; }
+  const newLearn = phase => ({ phase, fit: 0, hold: 0, sec: 3, cs: [], bs: [] });
   function finishLearn(){
-    const L = hand.learn; hand.learn = null; drawFrame(false); hand.m = '';
-    const r = fitModel(L.cs, L.bs), fail = t => { hand.model = null; hand.has = false; D.toast(t, null, 6000); setHandMsg(); };
-    if (r.err) return fail('⚠️ เรียนรู้ไม่สำเร็จ: เห็นสีในกรอบน้อยเกินไป ลองใหม่ในที่สว่าง ๆ');
-    if (r.bf > .2) return fail('⚠️ สีของมือคล้ายฉากหลังมากเกินไป (ปนกัน ' + Math.round(r.bf*100) + '%) ลองหันไปหาฉากหลังที่สีต่างจากมือ เช่น ผนังขาวหรือโต๊ะสีเข้ม แล้วเรียนรู้ใหม่');
-    if (r.hf < .5) return fail('⚠️ สีในกรอบไม่นิ่งพอ วางมือให้เต็มกรอบและค้างไว้นิ่ง ๆ แล้วลองใหม่');
-    hand.model = r.M; const { lab, cs } = labelAll(modelMask()), ov = new Map();
+    const L = hand.learn, ph = L.phase; drawFrame(false); hand.m = '';
+    const r = fitModel(L.cs, L.bs), retry = t => { D.toast(t, null, 6000); hand.learn = newLearn(ph); hand.m = ''; drawFrame(true, false); setHandMsg(); };
+    if (r.err) return retry('⚠️ เรียนรู้ไม่สำเร็จ: เห็นสีในกรอบน้อยเกินไป ลองใหม่ในที่สว่าง ๆ');
+    if (r.bf > .2) return retry('⚠️ สีของมือคล้ายฉากหลังมากเกินไป (ปนกัน ' + Math.round(r.bf*100) + '%) ลองหันไปหาฉากหลังที่สีต่างจากมือ เช่น ผนังขาวหรือโต๊ะสีเข้ม แล้วเรียนรู้ใหม่');
+    if (r.hf < .5) return retry('⚠️ สีในกรอบไม่นิ่งพอ วางมือให้เต็มกรอบและค้างไว้นิ่ง ๆ แล้วลองใหม่');
+    hand.models = hand.models.concat([r.M]); hand.model = hand.models[0]; const { lab, cs } = labelAll(modelMask()), ov = new Map();
     for (let i = 0; i < HW*HH; i++) if (coreM[i] && lab[i]) ov.set(lab[i], (ov.get(lab[i]) || 0) + 1);
     let bid = 0, bo = 0; for (const [k, v] of ov) if (v > bo){ bo = v; bid = k; } const c = cs.find(q => q.id === bid);
-    if (!c || c.n < 30) return fail('⚠️ จับก้อนมือในกรอบไม่ติด ลองเรียนรู้ใหม่');
-    const bs = blobStats({ best: { id: bid }, lab }); hand.model.n0 = c.n; hand.model.ecc0 = ecc(c); hand.ref = Math.sqrt(bs.n)/HW; applyRef(); hand.has = false; hand.lost = 9;
-    D.toast(`✅ จำมือคุณแล้ว (สีตรง ${Math.round(r.hf*100)}% · ฉากหลังปนแค่ ${Math.round(r.bf*100)}%)${r.tight ? ' · ฉากหลังสีใกล้มือ จึงตั้งให้เข้มงวดเป็นพิเศษ' : ''} · ชูมือเข้ากล้องได้เลย`, null, 5000);
+    if (!c || c.n < 30){ hand.models.pop(); hand.model = hand.models[0] || null; return retry('⚠️ จับก้อนมือในกรอบไม่ติด ลองใหม่'); }
+    const sk = skeleton({ best: { id: bid }, lab });
+    if (ph === 0){
+      hand.model.n0 = c.n; hand.model.ecc0 = ecc(c); hand.refR = sk ? sk.R : 0; applyRef(); hand.has = false; hand.lost = 9;
+      D.toast(`✅ จำด้านที่ 1 แล้ว (สีตรง ${Math.round(r.hf*100)}%) · ต่อไป: พลิกมือให้อีกด้านหันเข้ากล้อง แล้ววางในกรอบ`, null, 5000);
+      hand.learn = newLearn(1); drawFrame(true, false); setHandMsg(); return;
+    }
+    hand.learn = null; hand.has = false; hand.lost = 9; setHandMsg();
+    D.toast('✅ จำมือทั้งสองด้านแล้ว · ชูมือเข้ากล้องได้เลย ถ้ามือจำลองไม่ตรง กด 🛠️ จัดมือจำลอง', null, 5000);
   }
   function startLearn(){
     if (hand.src === 'virtual' || hand.src === 'xrdepth') return D.toast(hand.src === 'xrdepth' ? 'เครื่องนี้ใช้เซนเซอร์ระยะ ไม่มีภาพสีให้เรียนรู้มือ' : 'โหมดนี้ไม่มีภาพกล้องให้เรียนรู้มือ');
-    frameMasks(); hand.learn = { fit: 0, hold: 0, sec: 3, cs: [], bs: [] }; hand.model = null; hand.has = false; hand.lost = 9; hand.m = ''; drawFrame(true, false); setHandMsg();
+    frameMasks(); hand.learn = newLearn(0); hand.model = null; hand.models = []; hand.has = false; hand.lost = 9; hand.m = ''; drawFrame(true, false); setHandMsg();
   }
-  function blobOf(m){   // the biggest connected group of 1s in an 80x60 mask
-    const N = HW*HH, lab = new Int16Array(N), stack = []; let best = null, id = 0;
-    for (let s = 0; s < N; s++){
-      if (!m[s] || lab[s]) continue; id++; let n = 0, sx = 0, sy = 0; stack.length = 0; stack.push(s); lab[s] = id;
-      while (stack.length){ const p = stack.pop(), x = p % HW, yy = (p/HW) | 0; n++; sx += x; sy += yy;
-        if (x > 0 && m[p - 1] && !lab[p - 1]){ lab[p - 1] = id; stack.push(p - 1); }
-        if (x < HW - 1 && m[p + 1] && !lab[p + 1]){ lab[p + 1] = id; stack.push(p + 1); }
-        if (yy > 0 && m[p - HW] && !lab[p - HW]){ lab[p - HW] = id; stack.push(p - HW); }
-        if (yy < HH - 1 && m[p + HW] && !lab[p + HW]){ lab[p + HW] = id; stack.push(p + HW); } }
-      if (!best || n > best.n) best = { n, id, u: (sx/n + .5)/HW, v: (sy/n + .5)/HH };
+  /* ---- cover the real hand with balls: the fattest spot first, then the next fattest uncovered spot, ... (palm, then fingers, then the arm). Only pixel counting, in real screen pixels ---- */
+  function skeleton(blob){
+    const id = blob.best.id, lab = blob.lab, N = HW*HH, sx = innerWidth/HW, sy = innerHeight/HH, cd = Math.hypot(sx, sy), dt = new Float32Array(N);
+    for (let i = 0; i < N; i++) dt[i] = lab[i] === id ? 1e9 : 0;
+    const g = (x, y) => x < 0 || y < 0 || x >= HW || y >= HH ? 0 : dt[y*HW + x];
+    for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++){ const i = y*HW + x; if (dt[i]) dt[i] = Math.min(dt[i], g(x - 1, y) + sx, g(x, y - 1) + sy, g(x - 1, y - 1) + cd, g(x + 1, y - 1) + cd); }   // distance to the nearest non-hand pixel, in screen pixels
+    for (let y = HH - 1; y >= 0; y--) for (let x = HW - 1; x >= 0; x--){ const i = y*HW + x; if (dt[i]) dt[i] = Math.min(dt[i], g(x + 1, y) + sx, g(x, y + 1) + sy, g(x + 1, y + 1) + cd, g(x - 1, y + 1) + cd); }
+    const cov = new Uint8Array(N), out = []; let R1 = 0, n = 0;
+    for (let i = 0; i < N; i++) if (lab[i] === id) n++;
+    if (n < 12) return null;
+    for (let k = 0; k < 24; k++){
+      let bi = -1, bv = 0; for (let i = 0; i < N; i++) if (lab[i] === id && !cov[i] && dt[i] > bv){ bv = dt[i]; bi = i; }
+      if (bi < 0) break; if (!R1) R1 = bv; if (k >= 3 && bv < .1*R1) break;
+      const X = ((bi % HW) + .5)*sx, Y = (((bi/HW) | 0) + .5)*sy; out.push({ x: X, y: Y, r: bv });
+      for (let i = 0; i < N; i++) if (lab[i] === id && !cov[i] && Math.hypot(((i % HW) + .5)*sx - X, (((i/HW) | 0) + .5)*sy - Y) < bv*1.2) cov[i] = 1;
     }
-    return { best: best && best.n >= 45 && best.n <= N*.6 ? best : null, lab, bestAny: best };
+    if (!out.length) return null;
+    // 👍: a thin single spike on top of a wide fist (one run of pixels in the top rows, narrow, and not too tall)
+    let y0 = -1, thumb = false; const rw = new Float32Array(HH), runs = new Uint8Array(HH);
+    for (let y = 0; y < HH; y++){ let w = 0, r = 0, prev = 0; for (let x = 0; x < HW; x++){ const on = lab[y*HW + x] === id ? 1 : 0; w += on; if (on && !prev) r++; prev = on; } rw[y] = w*sx; runs[y] = r; if (w && y0 < 0) y0 = y; }
+    if (y0 >= 0){ let y1 = y0, wTop = rw[y0] || sx; while (y1 < HH - 1 && rw[y1 + 1] < 2.4*Math.max(wTop, sx*1.5) && runs[y1 + 1] <= 1) y1++;
+      const hs = (y1 - y0 + 1)*sy; let one = true; for (let y = y0; y <= y1; y++) if (runs[y] !== 1) one = false;
+      thumb = one && hs > .5*R1 && hs < 2.3*R1 && rw[y1] < .75*R1*2 && y1 + 1 < HH && rw[y1 + 1] > 1.8*rw[y1]; }
+    const m = maskCv.getContext('2d'), im = m.createImageData(HW, HH); for (let i = 0; i < N; i++) if (lab[i] === id){ const o = i*4; im.data[o] = 255; im.data[o + 1] = 211; im.data[o + 2] = 181; im.data[o + 3] = 110; } m.putImageData(im, 0, 0);
+    return { C: [out[0].x, out[0].y], R: R1, spheres: out, thumb, n, mask: true };
   }
   function showPrev(blob){
     if (!hPrev) hPrev = $('arHandPrev'); if (!hPrev) return; const x = hPrev.getContext('2d'), im = x.createImageData(HW, HH), id = blob.best?.id, core = hand.learn && coreM;
@@ -379,33 +411,6 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   function orient(src, bottomUp){   // put the 80x60 picture upright, whichever way it arrived
     const fy = bottomUp !== hand.flipY, fx = hand.flipX;
     for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++){ const sy = fy ? HH - 1 - y : y, sx = fx ? HW - 1 - x : x, s = (sy*HW + sx)*4, d = (y*HW + x)*4; hand.px[d] = src[s]; hand.px[d + 1] = src[s + 1]; hand.px[d + 2] = src[s + 2]; hand.px[d + 3] = 255; }
-  }
-  function blobStats(blob){   // where the hand points, how big the HAND is (arm cut off at the wrist), whether it looks like a thumbs-up: plain pixel counting
-    const id = blob.best.id, lab = blob.lab; let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, x0 = HW, x1 = 0, y0 = HH, y1 = 0;
-    for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++) if (lab[y*HW + x] === id){ n++; sx += x; sy += y; sxx += x*x; syy += y*y; sxy += x*y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    const cx = sx/n, cy = sy/n, m20 = sxx/n - cx*cx, m02 = syy/n - cy*cy, m11 = sxy/n - cx*cy, root = Math.sqrt(4*m11*m11 + (m20 - m02)**2), l1 = (m20 + m02 + root)/2, l2 = (m20 + m02 - root)/2;
-    let ax = 0, ay = -1; if ((l1 - l2)/Math.max(1e-6, l1 + l2) > .12){ const t = .5*Math.atan2(2*m11, m20 - m02); ax = Math.cos(t); ay = Math.sin(t); }   // long axis (a round blob has none: assume fingers up)
-    let pmin = 1e9, pmax = -1e9, A = null, B = null;
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const p = (x - cx)*ax + (y - cy)*ay; if (p < pmin){ pmin = p; A = [x, y]; } if (p > pmax){ pmax = p; B = [x, y]; } }
-    const edgeD = P => Math.min(P[0], HW - 1 - P[0], P[1], HH - 1 - P[1]); let sign = 1;   // the end nearest the picture's edge is the wrist side; the fingers point away from it
-    if (Math.abs(edgeD(A) - edgeD(B)) > 3) sign = edgeD(B) < edgeD(A) ? -1 : 1; else sign = ay < 0 ? 1 : -1;
-    let fx = ax*sign, fy = ay*sign, cut = 0, hn = 0, hx = 0, hy = 0, hx0 = HW, hx1 = 0, hy0 = HH, hy1 = 0, rows = null, M = 0, S = null;
-    for (let iter = 0; iter < 3; iter++){   // find the hand along the current direction, then turn the direction to point wrist -> fingers, and look again
-      let tip = -1e9; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id) tip = Math.max(tip, (x - cx)*fx + (y - cy)*fy);
-      S = (x, y) => Math.max(0, Math.round(tip - ((x - cx)*fx + (y - cy)*fy))); const w = new Float32Array(Math.ceil(HW + HH));
-      let L = 0; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const k = S(x, y); w[k]++; if (k > L) L = k; } L += 1;
-      const sm = i => (w[Math.max(0, i - 1)] + w[i] + w[Math.min(w.length - 1, i + 1)])/3; M = 0; let sM = 0; cut = L;
-      for (let i = 0; i < L; i++){ const v = sm(i); if (v > M){ M = v; sM = i; } else if (M >= 5 && i - sM >= 2 && v < .85*M){ let j = i; while (j + 1 < L && sm(j + 1) <= sm(j)) j++; cut = j; break; } }   // palm = widest part, wrist = where it narrows
-      if (cut === L && L > 2.7*M) cut = Math.round(2.4*M);   // arm with no visible wrist: a hand is about 2.3 palm-widths long
-      let fX = 0, fY = 0, fN = 0, wX = 0, wY = 0, wN = 0; hn = hx = hy = 0; hx0 = HW; hx1 = 0; hy0 = HH; hy1 = 0; rows = new Int16Array(HH);
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (lab[y*HW + x] === id){ const k = S(x, y);
-        if (k <= cut){ hn++; hx += x; hy += y; rows[y]++; if (x < hx0) hx0 = x; if (x > hx1) hx1 = x; if (y < hy0) hy0 = y; if (y > hy1) hy1 = y; }
-        if (k <= 1.5){ fX += x; fY += y; fN++; } if (k >= cut*.8 && k <= cut){ wX += x; wY += y; wN++; } }
-      if (fN && wN){ const dx = fX/fN - wX/wN, dy = fY/fN - wY/wN, dl = Math.hypot(dx, dy); if (dl > 1.5){ fx = dx/dl; fy = dy/dl; } }
-    }
-    const gx = fx, gy = fy;
-    hn = Math.max(1, hn); const ang = Math.atan2(-gx, -gy), bw = hx1 - hx0 + 1, bh = hy1 - hy0 + 1, top = Math.max(2, Math.round(bh*.28)); let tw = 0, wmax = 0; for (let y = hy0; y < hy0 + top; y++) tw += rows[y]; tw /= top; for (let y = hy0; y <= hy1; y++) wmax = Math.max(wmax, rows[y]);
-    return { ang, n: hn, u: (hx/hn + .5)/HW, v: (hy/hn + .5)/HH, thumb: tw < .55*wmax && hn/(bw*bh) > .5 && bh >= bw*.95 && hn >= 60 };   // thumbs-up: a narrow thumb on top of a wide, solid fist
   }
   const gs = { x: { dir: 0, ext: 0 }, y: { dir: 0, ext: 0 }, sx: 0, sy: 0, last: 0, fr: 0, th: 0 };
   function gesture(u, v, thumb, now){   // counts the strokes of a shake: every change of direction bigger than ~3 pixels
@@ -425,17 +430,13 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     feed(Math.floor(strokes/2));
   }
   function handFromBlob(blob, tanH, depthM){
-    const now = performance.now();
-    if (!blob.best){ hand.lost++; if (hand.lost > 6) hand.has = false; return; }
-    hand.lost = 0; const bs = blobStats(blob), frac = Math.sqrt(bs.n)/HW;
-    let d = depthM ? depthM : hand.ref ? clamp(st.reach*hand.ref/frac, .15, 1.6) : clamp(.13/(frac*2*tanH), .25, 1.4);   // depth sensor: the real distance. Otherwise: arm's length / how much smaller than at arm's length
-    if (depthM){ const side = frac*2*tanH*depthM; hand.hs = lerp(hand.hs, clamp(side/.13, .6, 1.6), .2); }   // hand size follows from distance and apparent size
-    viewRay(bs.u*2 - 1, 1 - bs.v*2); if (depthM) d = depthM/Math.max(.3, rayCos);   // the sensor measures along the view direction, the ray is slanted
-    const p = rayO.clone().addScaledVector(rayD, d);
-    const gxb = -Math.sin(bs.ang), gyb = -Math.cos(bs.ang), an = Math.atan2(-gxb*innerWidth/HW, -gyb*innerHeight/HH) + hand.rot*Math.PI/2;   // finger direction in the squashed 80x60 picture -> on the real screen
-    if (hPrev){ const x = hPrev.getContext('2d'), cx = bs.u*HW, cy = bs.v*HH; x.strokeStyle = '#ffe14d'; x.lineWidth = 2; x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx + gxb*16, cy + gyb*16); x.stroke(); }   // yellow arrow in the preview = where the game thinks the fingers point
-    if (!hand.has){ hand.pos.copy(p); hand.ang = an; hand.has = true; } else { hand.pos.lerp(p, .55); let da = an - hand.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); hand.ang += da*.5; }
-    hand.thumb = bs.thumb; hand.dist = d; hand.pu = bs.u; hand.pv = bs.v; gesture(bs.u, bs.v, bs.thumb, now);
+    const now = performance.now(); hand.tanH = tanH; const miss = () => { hand.lost++; if (hand.lost > 6){ hand.has = false; hand.sk = null; } };
+    if (!blob.best) return miss(); const sk = skeleton(blob); if (!sk) return miss();
+    hand.lost = 0; const W = innerWidth, H = innerHeight;
+    const d = depthM ? depthM : hand.refR ? clamp(st.reach*hand.refR/sk.R, .12, 1.6) : clamp(.043*W/(2*tanH*sk.R), .15, 1.4);   // depth sensor: the real distance. Otherwise: how much smaller the fattest part looks than when you learned it
+    const old = hand.sk; if (old && hand.has && old.spheres.length === sk.spheres.length && sk.spheres.every((q, i) => Math.hypot(q.x - old.spheres[i].x, q.y - old.spheres[i].y) < 1.2*sk.R)){ const a = .55; sk.spheres.forEach((q, i) => { const o = old.spheres[i]; q.x = lerp(o.x, q.x, a); q.y = lerp(o.y, q.y, a); q.r = lerp(o.r, q.r, a); }); sk.C = [sk.spheres[0].x, sk.spheres[0].y]; }
+    hand.dist = hand.has && hand.dist ? lerp(hand.dist, d, .5) : d; hand.sk = sk; hand.has = true; hand.thumb = sk.thumb; hand.pu = sk.C[0]/W; hand.pv = sk.C[1]/H; gesture(hand.pu, hand.pv, sk.thumb, now);
+    if (hPrev){ const x = hPrev.getContext('2d'), kx = HW/W, ky = HH/H; x.strokeStyle = '#ffe14d'; x.lineWidth = 1; for (const q of sk.spheres){ x.beginPath(); x.ellipse(q.x*kx, q.y*ky, q.r*kx, q.r*ky, 0, 0, 7); x.stroke(); } }   // preview: the balls covering the hand
   }
   function readVideoHand(){
     if (!st.cam || !video.videoWidth) return false;
@@ -476,37 +477,34 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     gl.bindSampler(0, null); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); R.resetState();   // give the GL state back to three.js
     orient(hand.buf, true); const blob = trackBlob(); showPrev(blob); handFromBlob(blob, xr.view ? xr.view.tanH : .8); return true;
   }
-  function updateSpheres(){ for (let i = 0; i < LS.length; i++){ const l = LS[i], w = hand.sw[i]; w.p.set(l[0], l[1], l[2]).multiplyScalar(hand.hs).applyQuaternion(hand.q).add(hand.pos); w.r = l[3]*hand.hs; } }
   function updateHand(dt){
     if (!st.touch) return; ensureHandMesh(); const now = performance.now(), real = st.frame % 4 === 0;
     if (hand.src === 'video'){ if (real && !readVideoHand()) setHandSrc('virtual'); }
-    if (hand.src === 'virtual'){ viewRay(0, 0); hand.pos.copy(rayO).addScaledVector(rayD, st.hd); hand.has = true; hand.ang = 0; hand.dist = st.hd; }
-    if (hand.has){
-      const qv = xr.on && xr.view ? xr.view.q : cam.quaternion; hand.q.copy(qv).multiply(rollQ.setFromAxisAngle(ZAX, hand.ang)); updateSpheres();
-      hMesh.position.copy(hand.pos); hMesh.quaternion.copy(hand.q); hMesh.scale.setScalar(hand.hs);
-    }
-    hMesh.visible = hand.has && st.phase === 'swim';
+    if (hand.src === 'virtual'){ hand.has = true; hand.dist = st.hd; hand.rw = .043; hand.sk = defaultSk(); hand.adjDirty = true; }
+    if (hand.has) layoutHand();
+    hMesh.visible = hand.has && st.phase === 'swim'; if (hMesh.visible && (real || hand.adjDirty)){ drawHandView(); hand.adjDirty = false; }
     gestureDone(now);
     for (let i = pel.length - 1; i >= 0; i--){ const p = pel[i]; p.t -= dt; p.v.y -= .05*dt; p.m.position.addScaledVector(p.v, dt); if (p.t <= 0){ scene.remove(p.m); pel.splice(i, 1); } }
     if (real) setHandMsg();
   }
   function setHandSrc(s){
     hand.src = s; hand.has = s === 'virtual'; hand.lost = 0; hand.cal = null; hand.calMsg = ''; hand.m = ''; hand.learn = null; drawFrame(false);
-    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = $('arHandRot').style.display = v || dp ? 'none' : ''; $('arCamMode').style.display = (v || dp) && xr.on ? '' : 'none'; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
+    const v = s === 'virtual', dp = s === 'xrdepth'; $('arHandPrev').style.display = v ? 'none' : 'block'; $('arHandD').parentElement.style.display = v ? 'flex' : 'none'; $('arHandFlip').style.display = v || dp ? 'none' : ''; $('arHandCal').style.display = $('arHandLR').style.display = v || dp ? 'none' : ''; $('arCamMode').style.display = (v || dp) && xr.on ? '' : 'none'; $('arReach').parentElement.style.display = v || dp ? 'none' : 'flex';
     setHandMsg();
   }
   function setHandMsg(){
-    const real = hand.src === 'video' || hand.src === 'xrcam', h = hand.learn ? 'L' + Math.round(hand.learn.fit*20) + '.' + hand.learn.sec : real && !hand.model ? 'm' : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
-    $('arHandMsg').innerHTML = hand.learn ? `🖐️ <b>วางมือเปล่า ๆ ให้พอดีกรอบบนจอ</b> ฝ่ามือหันเข้ากล้อง ถือห่างราว ${Math.round(st.reach*100)} ซม.<br>${Math.round(hand.learn.fit*100)}% พอดี · ` + (hand.learn.hold ? `<b>ค้างนิ่ง ๆ อีก ${hand.learn.sec} วิ</b>` : 'ขยับจนกรอบเป็นสีเขียว')
-      : real && !hand.model ? '🖐️ ยังไม่รู้จักมือคุณ กด <b>เรียนรู้มือ</b> แล้ววางมือในกรอบ เกมจะจำสีและรูปทรงของสิ่งที่อยู่ในกรอบว่าเป็นมือ'
+    const real = hand.src === 'video' || hand.src === 'xrcam', h = hand.learn ? 'L' + hand.learn.phase + Math.round(hand.learn.fit*20) + '.' + hand.learn.sec : real && !hand.models.length ? 'm' : hand.src === 'virtual' ? 'v' : hand.has ? 'y' + Math.round(hand.dist*20) + (hand.thumb ? 't' : '') : 'n' + (hand.ref ? 'r' : ''); if (hand.m === h) return; hand.m = h;
+    $('arLearnSkip').style.display = hand.learn ? '' : 'none'; if (hand.learn) $('arLearnSkip').textContent = hand.learn.phase ? 'ข้าม (ใช้ด้านเดียว)' : 'ยกเลิก';
+    $('arHandMsg').innerHTML = hand.learn ? `🖐️ <b>ขั้น ${hand.learn.phase + 1}/2 · ${hand.learn.phase ? 'หงายมือ (ฝ่ามือหันเข้ากล้อง)' : 'คว่ำมือ (หลังมือหันเข้ากล้อง)'}</b> วางมือเปล่า ๆ ให้พอดีกรอบบนจอ ถือห่างราว ${Math.round(st.reach*100)} ซม.<br>${Math.round(hand.learn.fit*100)}% พอดี · ` + (hand.learn.hold ? `<b>ค้างนิ่ง ๆ อีก ${hand.learn.sec} วิ</b>` : 'ขยับจนกรอบเป็นสีเขียว')
+      : real && !hand.models.length ? '🖐️ ยังไม่รู้จักมือคุณ กด <b>เรียนรู้มือ</b> แล้ววางมือในกรอบ เกมจะจำสีและรูปทรงของสิ่งที่อยู่ในกรอบว่าเป็นมือ'
       : hand.src === 'virtual' ? '🖐️ <b>ตอนนี้ยังไม่ได้ตามมือจริง</b> โมเดลมือจึงค้างอยู่กลางจอ' + (hand.why ? '<br>สาเหตุ: ' + hand.why : '') + '<br>👉 <b>กดปุ่ม “ใช้กล้องธรรมดา” ด้านล่าง</b> เพื่อให้เกมเห็นมือคุณ (โหมดนี้เปิดเป็นหน้าเว็บแยก ไม่ใช่ AR จริง) หรือ' + '<br>ขยับมือถือให้มือโปร่งแสงไปโดนปลา ปรับระยะด้วยแถบด้านล่าง ใช้ปุ่ม 🍞 ให้อาหารแทนการเขย่ามือ'
       : hand.src === 'xrdepth' ? (hand.has ? `🖐️ ใช้เซนเซอร์ระยะของเครื่อง · วัตถุที่ใกล้ที่สุด (ควรเป็นมือ) ห่าง <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}<br>ชูมือเปล่า ๆ ไว้ข้างหน้า อย่าให้มีของอื่นใกล้กล้องกว่ามือ` : '🖐️ ใช้เซนเซอร์ระยะของเครื่อง · ยังไม่เห็นมือ ชูมือให้ห่างกล้อง 20–90 ซม. และอย่าให้มีของอื่นใกล้กว่ามือ')
-      : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}`
+      : hand.has ? `🖐️ จับมือได้ · ห่างประมาณ <b>${Math.round(hand.dist*100)} ซม.</b>${hand.thumb ? ' · 👍' : ''}<br><span class="muted">เงาโปร่งใสบนจอ = มือที่เกมเห็น วงกลม = ก้อนที่ปลาชน ถ้าตำแหน่งชนไม่ตรง กด 🛠️ จัดมือจำลอง</span>`
       : '🖐️ ยังไม่เห็นมือ · ชูมือเข้ากล้อง (หาสิ่งที่สีและรูปทรงเหมือนที่เรียนรู้ไว้) · ถ้าจับผิด กดเรียนรู้ใหม่ตรงที่ที่จะเล่น';
   }
   function setTouch(on){
     st.touch = on; $('arTouch').classList.toggle('on', on); $('arHandBox').style.display = on ? 'flex' : 'none'; $('arTouch').textContent = on ? '🖐️ โหมดสัมผัส: เปิด (แตะปิด)' : '🖐️ โหมดสัมผัสปลา';
-    if (!on){ hand.has = false; hand.cal = null; hand.calMsg = ''; hand.learn = null; drawFrame(false); if (hMesh) hMesh.visible = false; for (const p of pel) scene.remove(p.m); pel.length = 0; for (const a of fish) a.feedT = 0; return; }
+    if (!on){ hand.has = false; hand.cal = null; hand.calMsg = ''; hand.learn = null; drawFrame(false); if (hMesh) hMesh.visible = false; hand.sk = null; for (const p of pel) scene.remove(p.m); pel.length = 0; for (const a of fish) a.feedT = 0; return; }
     ensureHandMesh(); hand.nocam = 0; if (xr.on && xr.lastV?.camera) xr.camOK = true;
     hand.why = xr.on ? (xr.camOK || xr.depthOK ? '' : 'เบราว์เซอร์/เครื่องนี้ไม่ให้เกมอ่านทั้งภาพกล้อง (camera-access) และเซนเซอร์ระยะ (depth-sensing) ใน AR') : st.cam ? '' : 'ไม่ได้อยู่ในโหมด AR จริง (WebXR) และหน้านี้เปิดกล้องเองไม่ได้ จึงไม่มีภาพให้หามือ';
     setHandSrc(xr.on && xr.camOK ? 'xrcam' : xr.on && xr.depthOK ? 'xrdepth' : st.cam && !xr.on ? 'video' : 'virtual');
@@ -596,12 +594,15 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arC').oninput = e => { st.ceilH = +e.target.value; $('arCV').textContent = st.ceilH.toFixed(1) + ' ม.'; };
   $('arTouch').onclick = () => setTouch(!st.touch);
   $('arHandCal').onclick = startLearn;
+  $('arLearnSkip').onclick = () => { const L = hand.learn; if (!L) return; hand.learn = null; drawFrame(false); hand.m = ''; if (!L.phase){ hand.models = []; hand.model = null; } hand.has = false; hand.lost = 9; setHandMsg(); if (L.phase) D.toast('✅ ใช้เฉพาะด้านแรก ถ้าพลิกมือแล้วจับไม่ติด กด “เรียนรู้มือ” ใหม่', null, 4000); };
+  $('arFitBtn').onclick = () => { const f = $('arFit'); f.style.display = f.style.display === 'none' ? 'flex' : 'none'; };
+  for (const [id, k, sc] of [['arFPS', 'ps', .01], ['arFDX', 'dx', 1], ['arFDY', 'dy', 1]]) $(id).oninput = e => { hand.adj[k] = +e.target.value*sc; hand.adjDirty = true; };
+  $('arFReset').onclick = () => { hand.adj = { ps: 1, fl: 1, ft: 1, dx: 0, dy: 0 }; for (const [id, v] of [['arFPS', 100], ['arFDX', 0], ['arFDY', 0]]) $(id).value = v; hand.adjDirty = true; };
   $('arCamMode').onclick = () => {   // WebAR gave no camera picture: use the plain camera instead (needs the game as its own page, not inside claude.ai)
     const GH = 'https://nutputsorn2547-ai.github.io/fish-farm-3d/#arcam';
     if (/github\.io$/.test(location.hostname)){ camOnly = true; leave(); setTimeout(() => enter('local'), 400); return; }
     const w = window.open(GH, '_blank'); if (!w) D.toast('เปิดลิงก์นี้ในเบราว์เซอร์: ' + GH, null, 9000);
   };
-  $('arHandRot').onclick = () => { hand.rot = (hand.rot + 1) % 4; $('arHandRot').textContent = '↻ หมุนทิศมือจำลอง ' + hand.rot*90 + '°'; };
   $('arHandLR').onclick = () => { hand.left = !hand.left; $('arHandLR').textContent = hand.left ? '🤚 กรอบมือซ้าย (แตะสลับ)' : '🖐️ กรอบมือขวา (แตะสลับ)'; if (hand.src === 'video' || hand.src === 'xrcam') startLearn(); };
   $('arReach').oninput = e => { st.reach = +e.target.value/100; $('arReachV').textContent = Math.round(st.reach*100) + ' ซม.'; applyRef(); };
   $('arThumb').onclick = () => { st.thumbReq = !st.thumbReq; $('arThumb').textContent = st.thumbReq ? '👍 ต้องยกนิ้วโป้งตอนเขย่า: เปิด' : '👍 ต้องยกนิ้วโป้งตอนเขย่า: ปิด (เขย่ามือเฉย ๆ ก็ได้)'; };
@@ -753,5 +754,5 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arStartLocal').onclick = () => { sm.style.display = 'none'; enter('local'); };
   // the 📷 button: on a phone go straight in; on a computer connect the phone first
   function press(){ if (st.active) return; if (touch) enter('local'); else openLink(); }
-  return { _t: { hand, fitModel, modelMask, pickHand, labelAll, blobStats }, press, deepLink, enter, exit, frame, get active(){ return st.active; } };
+  return { _t: { hand, fitModel, modelMask, pickHand, labelAll, skeleton }, press, deepLink, enter, exit, frame, get active(){ return st.active; } };
 }
