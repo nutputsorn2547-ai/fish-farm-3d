@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ฟาร์มปลาของฉัน 3D</title>
+<meta name="claude:search" content="A 3D sea food-chain game: draw your own fish, give each one a diet (algae and carrion eaters, small carnivores, large carnivores) and release them into an open sea of up to 100 fish. Fish get hungry, graze algae, hunt prey, breed and die, so the player plants algae, scatters food and catches fish to keep the food chain balanced. Includes a size chart against a person, a collection book of achievements, a photo mode with frames, and share codes.">
+
+<style>
+:root{--bg:#07111d;--panel:rgba(10,24,40,.84);--line:rgba(140,200,255,.18);--txt:#e6f3ff;--mute:#8fb0cc;--acc:#4fd1ff;--acc2:#ffb347;--pink:#ff6fae;--ok:#5ee08a;--bad:#ff6464}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--txt);font-family:"Leelawadee UI","Sarabun","Noto Sans Thai",Tahoma,sans-serif;font-size:14px}
+#c3d{position:fixed;inset:0;display:block}
+button{font:inherit;color:var(--txt);background:rgba(60,120,180,.25);border:1px solid var(--line);border-radius:10px;padding:7px 12px;cursor:pointer;transition:.15s}
+button:hover{background:rgba(80,160,230,.4)}
+button.on{background:var(--acc);color:#04202e;border-color:var(--acc);font-weight:700}
+button.warm{background:rgba(255,170,60,.25);border-color:rgba(255,170,60,.5)}
+button.pink{background:rgba(255,111,174,.25);border-color:rgba(255,111,174,.55)}
+button.big{padding:9px 15px;font-size:15px}
+button.sm{padding:3px 8px;font-size:12px}
+button:disabled{opacity:.4;cursor:default}
+select,input[type=text],input[type=number]{font:inherit;color:var(--txt);background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+select option{background:#0c2035}
+.panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px);box-shadow:0 8px 30px rgba(0,0,0,.35)}
+body:not([data-q="high"]) .panel{backdrop-filter:none;background:rgba(10,24,38,.9)}
+#hud{top:12px;left:12px;padding:10px 12px;width:290px}
+#hud h1{margin:0 0 2px;font-size:17px}
+#hud .row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+#clock{font-size:20px;font-weight:700}
+#tankTabs button{padding:4px 9px;font-size:12px}
+.muted{color:var(--mute);font-size:12px}
+.bar{height:7px;background:rgba(255,255,255,.1);border-radius:6px;overflow:hidden;flex:1;min-width:30px}
+.bar i{display:block;height:100%;background:var(--ok);border-radius:6px;transition:width .3s}
+.mini{display:flex;align-items:center;gap:4px;flex:1;font-size:12px}
+#tools{bottom:12px;left:50%;transform:translateX(-50%);padding:7px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:96vw}
+#cleanMenu{bottom:76px;left:50%;transform:translateX(-50%);padding:7px;display:none;gap:6px}
+#toolPanel{top:12px;left:50%;transform:translateX(-50%);padding:8px 12px;display:none;align-items:center;gap:10px;max-width:70vw;flex-wrap:wrap;justify-content:center}
+#toolPanel .sw{width:24px;height:24px;border-radius:6px;border:2px solid rgba(255,255,255,.3);cursor:pointer;display:inline-block}
+#toolPanel .sw.on{border-color:#fff;transform:scale(1.15)}
+#side{top:12px;right:12px;width:250px;max-height:calc(100vh - 100px);display:flex;flex-direction:column}
+#side h3{margin:10px 12px 6px;font-size:14px;display:flex;justify-content:space-between}
+#fishList{overflow:auto;padding:0 8px 8px;overflow-anchor:none}
+.fi{display:flex;gap:8px;align-items:center;padding:6px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.fi:hover{background:rgba(255,255,255,.06)}
+.fi.sel{border-color:var(--acc);background:rgba(79,209,255,.12)}
+.fi img{width:64px;height:32px;object-fit:contain;background:rgba(0,0,0,.25);border-radius:6px}
+.fi .nm{font-weight:700;font-size:13px}
+.fi .sub{font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m{color:#6cb8ff}.f{color:var(--pink)}
+#info{left:12px;bottom:80px;width:320px;padding:12px;display:none;max-height:calc(100vh - 300px);overflow:auto}
+#info .hdr{display:flex;gap:10px;align-items:center}
+#info img{width:110px;height:55px;object-fit:contain;background:rgba(0,0,0,.3);border-radius:8px}
+.kv{display:grid;grid-template-columns:76px 1fr;gap:4px 8px;margin-top:8px;font-size:13px;align-items:center}
+.chip{display:inline-block;padding:1px 7px;border-radius:9px;background:rgba(255,255,255,.1);margin:1px;font-size:11px;white-space:nowrap}
+.chip.bad{background:rgba(255,100,100,.25)}
+#toasts{position:fixed;top:70px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:30;align-items:center;pointer-events:none}
+.toast{pointer-events:auto;background:rgba(10,30,50,.92);border:1px solid var(--line);padding:8px 14px;border-radius:12px;display:flex;gap:10px;align-items:center;animation:tin .3s;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.toast button{padding:3px 10px}
+@keyframes tin{from{opacity:0;transform:translateY(-8px)}}
+#logBox{right:12px;bottom:80px;width:270px;max-height:240px;overflow:auto;padding:8px 10px;display:none;font-size:12px}
+#logBox div{padding:2px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+/* modals */
+.modal{position:fixed;inset:0;background:rgba(2,8,15,.75);z-index:55;display:none;align-items:center;justify-content:center}
+.modal .card{background:#0c2035;border:1px solid var(--line);border-radius:16px;padding:16px 18px;max-width:96vw;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.modal h2{margin:0 0 10px;font-size:19px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.pgrid{display:grid;grid-template-columns:240px 1fr 240px;gap:12px;width:min(1050px,94vw)}
+.plist{max-height:62vh;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.pc{display:flex;gap:6px;align-items:center;padding:5px;border-radius:10px;border:1px solid transparent;cursor:pointer;background:rgba(255,255,255,.03)}
+.pc:hover{background:rgba(255,255,255,.08)}
+.pc.sel{border-color:var(--pink);background:rgba(255,111,174,.12)}
+.pc.dis{opacity:.45}
+.pc img{width:60px;height:30px;object-fit:contain;background:rgba(0,0,0,.25);border-radius:6px}
+.crewgrid{display:grid;grid-template-columns:300px 1fr;gap:14px}
+.ctypes{display:flex;gap:6px;margin:6px 0}.ctypes button{flex:1;line-height:1.3}.ctypes button.on small{color:#0c2035}
+#crewPrev{width:100%;border-radius:12px;background:radial-gradient(#1d4a6e,#0a1a2a)}
+.crow{display:flex;align-items:center;gap:8px;padding:6px;border-radius:10px;background:rgba(255,255,255,.04);margin-top:5px}
+.crow .sw2{width:18px;height:18px;border-radius:50%;flex:none}
+.plan{text-align:left;background:rgba(255,255,255,.04);border-radius:10px;padding:8px;margin:8px 0}
+.prow{display:flex;gap:6px;align-items:center;margin-top:5px}.prow span{width:44px}.prow button{flex:1}
+.prow button.on{background:var(--acc);color:#04202e}
+.vwcard{width:min(1000px,96vw)}
+#vwCanvas{width:100%;height:min(62vh,560px);display:block;border-radius:12px;background:radial-gradient(ellipse at 50% 40%,#2a6f9e,#06182a);cursor:grab}
+.pmid{background:rgba(255,255,255,.03);border-radius:12px;padding:12px;text-align:center}
+.pmid .pair{display:flex;align-items:center;justify-content:center;gap:10px}
+.pmid .pair img{width:150px;height:75px;object-fit:contain;background:rgba(0,0,0,.25);border-radius:10px}
+.kids{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:8px 0}
+.kids figure{margin:0;background:rgba(0,0,0,.25);border-radius:10px;padding:6px;width:150px}
+.kids img{width:138px;height:69px;object-fit:contain}
+.kids figcaption{font-size:11px;color:var(--mute)}
+.sgrid{display:grid;grid-template-columns:230px 1fr;gap:14px;width:min(980px,94vw)}
+.slist div.si{padding:7px 9px;border-radius:10px;cursor:pointer;display:flex;align-items:center;gap:8px;margin-bottom:3px;background:rgba(255,255,255,.03)}
+.slist div.si.sel{background:rgba(79,209,255,.15);outline:1px solid var(--acc)}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none}
+.form{display:grid;grid-template-columns:200px 1fr;gap:8px 12px;align-items:center}
+.members{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.mem{background:rgba(0,0,0,.25);border-radius:10px;padding:4px;width:120px;text-align:center;font-size:12px;position:relative}
+.mem img{width:110px;height:55px;object-fit:contain}
+.tree{display:flex;flex-direction:column;gap:18px;align-items:center;min-width:min(900px,92vw)}
+.trow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;position:relative}
+.trow .lbl{position:absolute;left:-4px;top:-16px;font-size:11px;color:var(--mute)}
+.tn{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;padding:6px;width:132px;text-align:center;cursor:pointer;font-size:12px}
+.tn:hover{background:rgba(255,255,255,.1)}
+.tn.me{border-color:var(--acc2);background:rgba(255,179,71,.12);transform:scale(1.08)}
+.tn.empty{opacity:.35;cursor:default}
+.tn img{width:120px;height:60px;object-fit:contain}
+.tlink{height:14px;width:2px;background:var(--line);margin:-14px auto}
+/* editor */
+#editor{position:fixed;inset:0;background:rgba(3,10,18,.95);z-index:50;display:none;overflow:auto}
+#editor .wrap{max-width:1000px;margin:0 auto;padding:16px}
+#steps{display:flex;gap:6px;margin:6px 0 12px}
+#steps span{flex:1;text-align:center;padding:6px;border-radius:8px;background:rgba(255,255,255,.06);color:var(--mute)}
+#steps span.cur{background:var(--acc);color:#04202e;font-weight:700}
+#canvWrap{position:relative;width:100%;aspect-ratio:2/1;border-radius:12px;overflow:hidden;touch-action:none;cursor:crosshair;background:#0a1622}
+#canvWrap.pan{cursor:grab}#canvWrap.panning{cursor:grabbing}
+#canvView{position:absolute;inset:0;transform-origin:50% 50%;box-shadow:0 0 0 1px rgba(255,255,255,.15);
+ background-color:#cfd8e0;background-image:linear-gradient(45deg,#b9c4ce 25%,transparent 25%),linear-gradient(-45deg,#b9c4ce 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#b9c4ce 75%),linear-gradient(-45deg,transparent 75%,#b9c4ce 75%);background-size:24px 24px;background-position:0 0,0 12px,12px -12px,-12px 0}
+#canvWrap canvas{position:absolute;inset:0;width:100%;height:100%}
+#viewBar{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:6px 0 0}
+#viewBar button{padding:4px 9px;min-width:34px}#viewBar .muted{font-size:11px}#ezZoom{min-width:46px;text-align:center;font-size:12px}
+#edLbl{opacity:.55}
+#edRoot{opacity:.85;pointer-events:none}
+#drawArea{display:grid;grid-template-columns:1fr 230px;gap:10px;align-items:start}
+#drawArea.full{grid-template-columns:1fr}
+#layerPanel{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:8px}
+#layerList{display:flex;flex-direction:column;gap:4px;margin:6px 0;max-height:300px;overflow:auto}
+.ly{display:grid;grid-template-columns:26px 44px 1fr 26px;gap:5px;align-items:center;padding:4px;border-radius:8px;border:1px solid transparent;cursor:pointer;background:rgba(255,255,255,.03)}
+.ly.on{border-color:var(--acc);background:rgba(79,209,255,.12)}
+.ly canvas{width:44px;height:22px;background:#cfd8e0;border-radius:4px}
+.ly .vis{padding:2px;font-size:13px;background:none;border:none}
+.ly .nm{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ly .lk{opacity:.45}.ly .lk.on{opacity:1;background:rgba(255,179,71,.25);border-radius:6px}
+.ly select{grid-column:2/5;font-size:11px;padding:2px}
+.lybtns{display:flex;gap:4px}.lybtns button{flex:1;padding:4px 0}
+@media (max-width:820px){#drawArea{grid-template-columns:1fr}}
+.etools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.sw{width:26px;height:26px;border-radius:7px;border:2px solid rgba(255,255,255,.25);cursor:pointer}
+.sw.on{border-color:#fff;transform:scale(1.15)}
+.lb{display:inline-flex;gap:6px;align-items:center}
+.lb i{width:14px;height:14px;border-radius:4px;display:inline-block}
+.hint{background:rgba(79,209,255,.1);border:1px solid rgba(79,209,255,.3);padding:8px 12px;border-radius:10px;font-size:13px;margin:8px 0}
+.navrow{display:flex;justify-content:space-between;margin-top:12px;gap:8px}
+.st3grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.st3grid .form{grid-template-columns:150px 1fr}
+#edShape,#edSwim{margin-top:6px;text-align:center;line-height:1.9}#edShape button,#edSwim button{margin:2px;padding:4px 10px}#edShape button.on,#edSwim button.on{background:var(--acc,#4fd1ff);color:#04202e}
+#edPreview{touch-action:none;width:100%;aspect-ratio:2/1;border-radius:12px;background:radial-gradient(ellipse at 50% 40%,#1f5f8a,#071a2b)}
+input[type=range]{accent-color:var(--acc)}
+@media (max-width:820px){#side{width:170px}#info{width:250px}#hud{width:230px}.pgrid,.sgrid,.st3grid{grid-template-columns:1fr}}
+
+/* ===== new: ocean, creator, book, photo, share ===== */
+#toasts{z-index:120}
+#ocLoad{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);display:none;padding:14px 20px;z-index:45}
+.qrow{display:flex;gap:10px;align-items:center;padding:8px;border-radius:10px;background:rgba(255,255,255,.04);margin:4px 0}.qrow.done{opacity:.6}
+.stgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}.stgrid div{background:rgba(255,255,255,.04);border-radius:10px;padding:6px 10px;display:flex;justify-content:space-between;gap:6px}
+.achgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.ach{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:8px;opacity:.6;font-size:12px}.ach.got{opacity:1;border-color:var(--acc2);background:rgba(255,179,71,.1)}.ach .ico{font-size:26px}
+.spgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.sp-card{position:relative;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:6px;font-size:12px;text-align:center}.sp-card img{width:100%;height:68px;object-fit:contain}
+.albgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}.albgrid figure{margin:0;cursor:pointer;background:rgba(0,0,0,.3);border-radius:10px;overflow:hidden}.albgrid img{width:100%;display:block}.albgrid figcaption{font-size:11px;padding:4px 6px;color:var(--mute)}
+.btabs{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}
+#bookModal .card{width:min(980px,95vw)}
+#photoBar{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:90;display:none;gap:8px;align-items:center;padding:8px 12px;flex-wrap:wrap;justify-content:center}
+body.photo .panel:not(#photoBar), body.photo #toolPanel, body.photo #cleanMenu{display:none !important}
+body.photo #c3d, body.photo #ocCanvas{filter:var(--phf,none)}
+#phFlash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s;z-index:95}
+#photoRes{z-index:96}#photoRes img{max-width:min(900px,88vw);max-height:66vh;display:block;border-radius:8px;margin:0 auto}
+#shareModal .card,#importModal .card{width:min(760px,94vw)}#shCard{width:100%;border-radius:10px}
+textarea{font:12px monospace;width:100%;height:90px;color:var(--txt);background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:8px}
+#starTxt{cursor:pointer;color:#ffd27a;font-size:12px}
+#chain{top:12px;left:316px;width:270px;padding:10px 12px;font-size:13px}
+.ch-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.score{color:#04202e;font-weight:800;border-radius:20px;padding:1px 10px;font-size:15px}
+.prow2{display:flex;align-items:center;gap:6px;margin:3px 0}.prow2 .pl{width:96px;font-size:12px}.prow2 b{width:28px;text-align:right}
+.pbar{flex:1;height:10px;background:rgba(255,255,255,.08);border-radius:6px;overflow:hidden}.pbar i{display:block;height:100%;border-radius:6px;transition:width .5s}
+.ch-st{margin:8px 0 6px;font-size:12px;display:flex;flex-direction:column;gap:5px}.ch-st .bad{color:#ffb0b0}.ch-st .good{color:var(--ok)}
+.lf{display:flex;gap:4px;padding:0 12px 6px}
+#sampleMenu{bottom:76px;left:50%;transform:translateX(-50%);padding:8px;display:none;gap:6px;flex-direction:column;align-items:stretch;z-index:25}
+#edRoles button.on{background:var(--acc);color:#04202e}
+@media (max-width:1100px){#chain{left:auto;right:274px}}
+@media (max-width:820px){#chain{top:auto;bottom:80px;right:12px;width:230px}}
+@media (max-width:600px){
+  #hud{left:6px;top:6px;width:calc(58vw - 10px);padding:8px;font-size:12px}#hud h1{font-size:15px}
+  #side{top:6px;right:6px;width:calc(42vw - 6px);max-height:42vh}#side .fi img{width:44px;height:22px}
+  #chain{top:auto;left:6px;right:auto;bottom:58px;width:calc(50vw - 9px);font-size:11px;padding:7px 8px;max-height:44vh;overflow:auto}.prow2 .pl{width:70px;font-size:11px}
+  #info{left:auto;right:6px;bottom:58px;width:calc(50vw - 9px);max-height:44vh;font-size:12px;padding:8px}#info .hdr img{width:70px;height:35px}
+  #tools{left:6px;right:6px;bottom:6px;transform:none;max-width:none;flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start}
+  #tools button.big{padding:6px 9px;font-size:13px;white-space:nowrap;flex:none}
+  .pgrid{width:100%;display:flex;flex-direction:column}.pmid{order:-1}.plist{max-height:28vh}.pmid .pair img{width:40%;height:auto;aspect-ratio:2/1}.kids figure{width:46%}.kids img{width:100%;height:auto}
+  #sampleMenu{bottom:58px}#logBox{bottom:58px;width:calc(100vw - 12px);right:6px}
+}
+.pgrid2{display:flex;gap:10px;align-items:flex-start;justify-content:center}.pcol{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0}.pcol img{width:100%;height:90px;object-fit:contain;background:rgba(0,0,0,.3);border-radius:10px}.pcol select{width:100%}
+.pprev{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.pprev div{position:relative}.pprev img{width:96px;height:48px;object-fit:contain;background:rgba(0,0,0,.3);border-radius:8px}.pprev span{position:absolute;top:2px;right:4px;font-size:11px;color:#ffd27a}
+.eggc{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:8px;margin-bottom:8px}.eggc.foc{border-color:var(--acc2);background:rgba(255,179,71,.08)}.eh{display:flex;gap:6px;align-items:center}.eh img{width:56px;height:28px;object-fit:contain;background:rgba(0,0,0,.3);border-radius:6px}
+.colBtn{position:absolute;top:5px;right:5px;padding:0 7px !important;font-size:12px !important;line-height:20px;z-index:3;opacity:.85}
+#hud>:first-child,#chain>:first-child,#side>:first-child,#info>:first-child,#logBox>:first-child{padding-right:30px}
+.panel.mini>:not(:first-child):not(.colBtn){display:none !important}
+.panel.mini{max-height:none !important;overflow:hidden}
+#side.mini h3{margin-bottom:10px}
+#aqUI{display:none}
+body.aq #aqUI{display:block}
+body.aq > .panel, body.aq #ocLoad{display:none!important}
+#aqTop{top:10px;left:50%;transform:translateX(-50%);padding:7px 14px;text-align:center;max-width:94vw}
+#aqSec{font-weight:700;color:var(--acc)}
+#aqPair{font-weight:700;color:var(--ok);font-size:13px}
+#aqPair:empty{display:none}
+#aqBar{bottom:12px;left:50%;transform:translateX(-50%);padding:8px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:96vw}
+#aqBar #aqBack,#aqBar #aqFwd{min-width:58px;touch-action:none;user-select:none;-webkit-user-select:none}
+#aqVRExit{display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);opacity:.55;z-index:5}
+body.aqvr #aqTop,body.aqvr #aqBar,body.aqvr #toasts{display:none}
+body.aqvr #aqVRExit{display:block}
+#aqMirUI{display:none;position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:6;padding:8px 14px;text-align:center;line-height:1.8;opacity:.92}
+body.aqmir #aqMirUI{display:block}body.aqmir.aqlock #aqMirUI,body.aqmir.aqlock #aqVRExit{display:none}
+body.aq #c3d{touch-action:none}
+@media (max-width:600px){ #aqBar{display:grid;grid-template-columns:repeat(4,1fr);width:96vw;gap:5px;padding:6px} #aqBar button{padding:6px 4px;font-size:12px;line-height:1.25} #aqBar #aqBack,#aqBar #aqFwd{min-width:0;font-size:18px} #aqTop{font-size:12px;padding:5px 10px} }
+#watchBar{display:none;position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:20;background:rgba(6,20,36,.55);backdrop-filter:blur(6px);padding:6px 10px 6px 14px;border-radius:999px;align-items:center;gap:8px;font-size:13px;white-space:nowrap}
+body.watching #watchBar{display:flex}
+body.watching #hud,body.watching #chain,body.watching #side,body.watching #info,body.watching #logBox,body.watching #tools,body.watching #toolPanel{display:none!important}
+/* 🎮 play as a fish */
+#playHud,#playPad{display:none}
+#pMis{display:grid;grid-template-columns:1fr 1fr;gap:1px 10px;font-size:11.5px;margin-top:5px;opacity:.92}#pMis .mh{grid-column:1/-1;font-weight:700;cursor:pointer;font-size:12px}#pMis .ok{color:var(--ok)}
+body.playing #playHud{display:block}body.playing #playPad{display:flex}
+body.playing #hud,body.playing #chain,body.playing #side,body.playing #info,body.playing #logBox,body.playing #tools,body.playing #toolPanel,body.playing #watchBar{display:none!important}
+#playHud{top:10px;left:50%;transform:translateX(-50%);padding:8px 12px;width:min(480px,96vw);z-index:15}
+#pHead{display:flex;gap:8px;align-items:center}#pHead img{width:56px;height:28px;object-fit:contain;flex:none}
+#pBars{display:flex;gap:14px;margin-top:6px;font-size:13px;align-items:center}
+.pbar{display:inline-block;width:110px;height:9px;border-radius:5px;background:rgba(255,255,255,.12);overflow:hidden;vertical-align:middle}.pbar i{display:block;height:100%}
+#pHint{margin-top:5px;font-size:13px;color:#ffe08a;min-height:18px}
+#pX{position:absolute;top:6px;right:8px}
+#playPad{position:fixed;left:0;right:0;bottom:12px;z-index:15;justify-content:space-between;align-items:flex-end;padding:0 14px;pointer-events:none}
+#playPad>*{pointer-events:auto}
+#joy{width:130px;height:130px;border-radius:50%;background:rgba(10,30,50,.45);border:2px solid rgba(140,200,255,.35);position:relative;touch-action:none;display:none}
+#joyKnob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(79,209,255,.55);border:2px solid #bfefff}
+@media (pointer:coarse){#joy{display:block}}
+#pBtns{display:grid;grid-template-columns:repeat(4,auto);gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px;backdrop-filter:blur(8px);margin-left:auto}
+#pBtns button{padding:9px 10px;font-size:14px;touch-action:none;user-select:none;-webkit-user-select:none}
+#pKeys{grid-column:1/-1;text-align:center}
+@media (pointer:coarse){#pKeys{display:none}}
+@media (max-width:600px){#pBtns{grid-template-columns:repeat(3,auto);gap:5px;padding:6px}#pBtns button{padding:8px 6px;font-size:13px}#joy{width:118px;height:118px}.pbar{width:80px}#pHead img{width:44px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="c3d"></canvas>
+
+<div id="watchBar"><b>🎬 มุมชมปลา</b> <span class="muted">ปลาว่ายผ่านและมาวางไข่ที่แนวปะการังนี้ · ลากเพื่อหมุนดู</span> <button class="sm" id="watchX">✕ กลับ</button></div>
+<div id="playHud" class="panel"><button class="sm" id="pX" title="ออกจากบทบาท (Esc)">✕ ออก</button><div id="pHead"></div><div id="pBars"></div><div id="pHint"></div><div id="pMis"></div></div>
+<div id="playPad"><div id="joy"><div id="joyKnob"></div></div>
+  <div id="pBtns"><button id="pUp" title="ขึ้น (E / Space)">⬆️ ขึ้น</button><button id="pDown" title="ลง (Q)">⬇️ ลง</button><button id="pRun" title="กดค้างเพื่อวิ่ง (Shift)">🏃 วิ่ง</button><button id="pEat" title="พุ่งไปกินเหยื่อที่แตะไว้ หรืออาหารที่ใกล้ที่สุด (F)">🍽️ กิน</button>
+    <button id="pSleep" title="นอน/ตื่น (Z)">😴 นอน</button><button id="pMate" class="pink" title="ผสมพันธุ์กับคู่ที่อยู่ใกล้ (X)">💕 ผสมพันธุ์</button><button id="pKids" title="เรียกลูกมาหาและป้อนอาหาร (G)">👶 เลี้ยงลูก</button>
+    <div id="pKeys" class="muted">⌨️ W A S D ว่าย · E/Q ขึ้น/ลง · Shift วิ่ง · คลิกเหยื่อ + F พุ่งไปกิน · Z นอน · X ผสมพันธุ์ · G เลี้ยงลูก · Esc ออก</div></div></div>
+<div id="hud" class="panel">
+  <h1>🌊 ทะเลของฉัน</h1>
+  <div class="row"><span id="dayTxt">วันที่ 1</span><span id="clock">08:00</span><span style="flex:1"></span>
+    <button class="sm" data-sp="0" title="หยุดเวลา">⏸</button><button class="sm" data-sp="1">1×</button><button class="sm" data-sp="2">2×</button><button class="sm" data-sp="3">4×</button></div>
+  <div class="row"><label title="ปลาไม่หิว ไม่ล่ากัน ไม่ตาย — เน้นสร้างและชมปลา"><input type="checkbox" id="creative"> 🎨 <b>โหมดอิสระ</b> <span class="muted">(ปิดห่วงโซ่อาหาร)</span></label></div>
+  <div class="row"><label class="muted"><input type="checkbox" id="lblChk" checked> แสดงป้ายอาหาร 🌿🐟🦈 บนหัวปลา</label></div>
+  <div class="row"><label class="muted" title="ต่ำ = ประหยัดเครื่อง ลื่นขึ้น (ภาพหยาบลง มองได้ใกล้ลง 30 ภาพ/วินาที)">⚙️ คุณภาพภาพ <select id="qSel"><option value="auto">อัตโนมัติ</option><option value="high">สูง</option><option value="mid">กลาง</option><option value="low">ต่ำ (ประหยัดเครื่อง)</option></select> <span id="fpsT"></span></label></div>
+  <div class="row"><span id="starTxt" title="สมุดสะสม & ความสำเร็จ"></span></div>
+  <div class="row"><button id="musicBtn" class="sm">🎵</button><span class="muted">เสียง</span><input type="range" id="volSl" min="0" max="100" value="60" style="flex:1"></div>
+  <div class="muted" style="font-size:12px;margin-top:6px">⌨️ W A S D ว่าย · Q/E ลง/ขึ้น · Shift เร็ว</div>
+</div>
+<div id="chain" class="panel"></div>
+
+<div id="side" class="panel">
+  <h3><span>ปลาในทะเล (<span id="fishCount">0</span>)</span></h3>
+  <div class="lf"><button class="sm on" data-lf="all">ทั้งหมด</button><button class="sm" data-lf="big">🦈</button><button class="sm" data-lf="small">🐟</button><button class="sm" data-lf="herb">🌿</button><span style="flex:1"></span><button class="sm" id="mmBtn" title="เลือกหลายตัว (หรือกด Shift/Ctrl ค้างแล้วคลิก)">☑️</button><button class="sm" id="allBtn" title="เลือกทุกตัวในหมวดที่ดูอยู่">ทั้งหมด✓</button></div>
+  <div id="fishList"></div>
+</div>
+
+<div id="info" class="panel"></div>
+<div id="logBox" class="panel"></div>
+<div id="toasts"></div>
+
+<div id="toolPanel" class="panel"><b id="toolName"></b><span id="toolHint" class="muted"></span><button id="toolDone" class="warm">✓ เสร็จ <small>(คลิกขวา)</small></button></div>
+<div id="ocLoad" class="panel"></div>
+
+<div id="sampleMenu" class="panel"><b>🎲 ปล่อยปลาตัวอย่าง 1 คู่ ♂♀</b>
+  <button data-sample="herb">🌿 ปลากินพืช / สาหร่าย / ซาก</button><button data-sample="small">🐟 ปลากินเนื้อขนาดเล็ก</button><button data-sample="big">🦈 ปลากินเนื้อขนาดใหญ่</button></div>
+
+<div id="tools" class="panel">
+  <button class="big warm" id="drawBtn">🧬 สร้างปลา</button>
+  <button class="big" id="sampleBtn" title="ปล่อยปลาตัวอย่าง">🎲 ปลาตัวอย่าง</button>
+  <button class="big" data-tool="food">🍤 โปรยอาหาร</button>
+  <button class="big" data-tool="plant">🌿 ปลูกสาหร่าย</button>
+  <button class="big pink" id="pairBtn">💕 จับคู่</button>
+  <button class="big" id="eggBtn">🥚 ไข่ปลา</button>
+  <button class="big" id="speciesBtn">📘 สายพันธุ์</button>
+  <button class="big" id="reviveBtn" title="นำสายพันธุ์ที่สูญพันธุ์ไปแล้วกลับมาในทะเล">🧬 กู้คืนปลา</button>
+  <button class="big" id="watchBtn" title="ย้ายกล้องไปมุมชมปลา แนวปะการังที่ปลาว่ายผ่านและมาวางไข่">🎬 มุมชมปลา</button>
+  <button class="big warm" id="playBtn" title="สวมบทบาทเป็นปลาตัวไหนก็ได้ ว่าย วิ่ง กิน นอน ผสมพันธุ์ เลี้ยงลูกเอง">🎮 ร่วมเล่น</button>
+  <button class="big" id="aqBtn" title="เดินชมปลาทั้งหมดในอุโมงค์ใต้น้ำ (VR บนมือถือได้)">🐠 อควาเรียม</button>
+  <button class="big" data-tool="coral">🪸 วางปะการัง</button>
+  <button class="big" data-tool="catch">🎣 จับปลา</button>
+  <button class="big" id="lblBtn" title="เปิด/ปิด ป้ายกินพืช-กินเนื้อบนหัวปลา (ปุ่ม L)">🏷️</button>
+  <button class="big" id="bookBtn" title="สมุดสะสม ความสำเร็จ อัลบั้ม">📖</button>
+  <button class="big" id="photoBtn" title="ถ่ายรูป">📷</button>
+  <button class="big" id="logBtn" title="บันทึกเหตุการณ์">📜</button>
+  <button class="big" id="helpBtn">❓</button>
+</div>
+
+<div id="editor"><div class="wrap">
+  <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0" id="edTitle">🧬 สร้างปลาตัวใหม่</h2><button id="edClose">✕ ปิด</button></div>
+  <div id="steps"><span data-s="1">1. วาดปลา</span><span data-s="2">2. กำหนดส่วน หัว/ตัว/หาง/ครีบ</span><span data-s="3">3. อาหาร ขนาด สายพันธุ์</span></div>
+
+  <div id="st1">
+    <div class="hint fo">วาดปลา 1 ตัว <b>ให้หัวหันไปทางขวา ➡️</b> พื้นลายตารางคือส่วนโปร่งใส • นำเข้า PNG ของตัวเองก็ได้ (จะเข้าเป็นเลเยอร์ใหม่)<br>
+      🗂️ <b>เลเยอร์</b> (แถบขวา): เพิ่มได้ไม่จำกัด แล้วตั้งว่าแต่ละเลเยอร์เป็น <b>🐟 ตัวปลา</b> (หัว/ตัว/หาง) · <b>🪽 ครีบคู่</b> (ครีบอก/ครีบท้อง มีซ้าย+ขวา เป็นโมเดลแยก) · <b>🔺 ครีบเดี่ยว</b> (ครีบหลัง/ครีบก้น กลางลำตัว)<br>
+      📍 ในเลเยอร์ครีบคู่ กด <b>ทาโคนครีบ</b> แล้วทาสีแดงตรงจุดที่ครีบติดลำตัว</div>
+    <div class="etools" id="penTools">
+      <button data-t="pen" class="on">🖊️ ปากกา</button><button data-t="eraser">🧽 ยางลบ</button><button data-t="fill">🪣 เทสี</button><button data-t="blend">🌫️ เบลนด์สี</button><button data-t="shape">🔷 รูปทรง</button><button data-t="move">✋ ย้าย</button><button data-t="pick" title="ดูดสีจากภาพ (หรือกด Alt ค้างแล้วคลิกตอนใช้ปากกา)">💧 ดูดสี</button>
+      <span class="muted">ขนาด</span><input type="range" id="edSize" min="2" max="60" value="12">
+      <span class="muted" id="blendLbl" style="display:none">แรงเบลนด์ <input type="range" id="edBlend" min="10" max="100" value="55" style="width:90px"></span>
+      <input type="color" id="edColor" value="#ff8a3d" title="เลือกสีเอง">
+    </div>
+    <div class="etools" id="brushOpts">
+      <span class="muted">ลายแปรง</span><button data-br="solid" class="on">⬤ สีเรียบ</button><button data-br="scales">🐟 เกล็ด</button><button data-br="dots">⚬ จุด</button><button data-br="spots">🐆 ลายด่าง</button><button data-br="stripes">┃ ลายทาง</button>
+    </div>
+    <div class="etools" id="fillOpts" style="display:none">
+      <button data-fm="flat" class="on">🪣 สีเดียว</button><button data-fm="grad">🌈 ไล่เฉด</button>
+      <span class="muted">สีที่ 2</span><input type="color" id="edColor2" value="#2f7dff">
+      <span class="muted">ไล่เฉด: ลากในพื้นที่ จากจุดสีแรก (สีที่เลือก) ไปจุดสีที่ 2 · แตะเฉย ๆ = ไล่บนลงล่าง</span>
+    </div>
+    <div class="etools" id="shapeOpts" style="display:none">
+      <button data-sh="line" title="เส้นตรง">╱</button><button data-sh="rect" title="สี่เหลี่ยม">▭</button><button data-sh="round" title="สี่เหลี่ยมมุมมน">▢</button><button data-sh="ellipse" class="on" title="วงกลม/วงรี">◯</button><button data-sh="tri" title="สามเหลี่ยม">△</button><button data-sh="rtri" title="สามเหลี่ยมมุมฉาก">◺</button><button data-sh="diamond" title="ข้าวหลามตัด">◇</button><button data-sh="pent" title="ห้าเหลี่ยม">⬠</button><button data-sh="hex" title="หกเหลี่ยม">⬡</button><button data-sh="star" title="ดาว">☆</button><button data-sh="arrow" title="ลูกศร">➜</button><button data-sh="heart" title="หัวใจ">♡</button>
+      <span class="muted">|</span><button data-sf="1" class="on">⬤ ทึบ</button><button data-sf="0">◯ เส้นขอบ</button>
+      <label class="muted"><input type="checkbox" id="shapeEven"> สัดส่วนเท่ากัน (หรือกด Shift)</label>
+      <span class="muted">ลากบนภาพเพื่อวาด · ความหนาเส้นใช้แถบ "ขนาด"</span>
+    </div>
+    <div class="etools" id="moveOpts" style="display:none">
+      <button data-mm="lasso" class="on">🪢 บ่วงบาศ (เลือกบางส่วน)</button><button data-mm="wand">🪄 ไม้กายสิทธิ์</button><button data-mm="all">🖼️ ทั้งเลเยอร์</button>
+      <span class="muted">|</span><button id="mvFlipH" title="พลิกซ้าย-ขวา">↔️</button><button id="mvFlipV" title="พลิกบน-ล่าง">↕️</button><button id="mvRotL" title="หมุนซ้าย 15°">⟲</button><button id="mvRotR" title="หมุนขวา 15°">⟳</button><button id="mvSmall" title="ย่อ">➖</button><button id="mvBig" title="ขยาย">➕</button>
+      <span class="muted">|</span><button id="mvCopy">📋 ทำสำเนา</button><button id="mvDel">🗑️ ลบส่วนที่เลือก</button><button id="mvDone">✔️ วางลง</button>
+      <span class="muted">🪢 ลากวงรอบ / 🪄 แตะพื้นที่สีเดียวกัน → ลากข้างในกรอบเพื่อย้าย · ■ มุมฟ้า = ย่อขยาย · ● วงเขียว = หมุน (Shift = ทีละ 15°) · ปุ่มลูกศรขยับทีละนิด · คลิกนอกกรอบ = วางลง</span>
+    </div>
+    <div class="etools" id="palette"></div>
+  </div>
+  <div id="st2" style="display:none">
+    <div class="hint fo">ระบายสีบอกว่าแต่ละส่วนของ<b>เลเยอร์ตัวปลา</b>คืออะไร: <b>หัว</b> ขยับน้อย, <b>ตัว</b> โค้งตามการว่าย, <b>หาง</b> สะบัดแรง • เลเยอร์ครีบ (จาง ๆ) เป็นครีบอยู่แล้วไม่ต้องระบาย — ถ้าวาดครีบไว้ในเลเยอร์ตัวปลาก็ระบาย <b>ครีบ</b> ได้เหมือนเดิม • “เทส่วน” คลิกบนบริเวณสีเดียวกันเพื่อระบายทั้งก้อน</div>
+    <div class="etools fo" id="lblTools">
+      <button data-l="1" class="on lb"><i style="background:#ff4040"></i>หัว</button>
+      <button data-l="2" class="lb"><i style="background:#40c85a"></i>ตัว</button>
+      <button data-l="3" class="lb"><i style="background:#4078ff"></i>หาง</button>
+      <button data-l="4" class="lb"><i style="background:#ffcd28"></i>ครีบ</button>
+      <button data-l="0" class="lb">🧽 ลบ</button>
+      <span style="width:10px"></span>
+      <button data-lm="brush" class="on">🖌️ แปรง</button><button data-lm="fill">🪣 เทส่วน</button>
+      <span class="muted">ขนาด</span><input type="range" id="lblSize" min="4" max="80" value="24">
+    </div>
+<div class="etools"><button id="autoSplit">✨ แบ่งอัตโนมัติ</button><button id="toggleLbl">👁️ ซ่อน/แสดงสี</button></div>
+  </div>
+  <div id="st3" style="display:none">
+    <div class="st3grid">
+      <div class="form">
+        <span>🍽️ กินอะไร</span><span><span id="edRoles" style="display:flex;flex-direction:column;gap:4px"><button data-role="herb">🌿 ปลากินพืช / สาหร่าย / ซาก</button><button data-role="small">🐟 ปลากินเนื้อขนาดเล็ก</button><button data-role="big">🦈 ปลากินเนื้อขนาดใหญ่</button></span><span class="muted" id="edRoleTxt"></span></span>
+        <span>ชื่อปลา</span><input type="text" id="edName" maxlength="20">
+        <span>เพศ</span><span><button data-g="m" class="on">♂ ตัวผู้</button> <button data-g="f">♀ ตัวเมีย</button> <button data-g="r">🎲 สุ่ม</button></span>
+        <span class="edNew">จำนวนที่ปล่อย</span><select id="edCount" class="edNew"><option value="1">1 ตัว</option><option value="2" selected>1 คู่ ♂♀ (ออกลูกได้)</option><option value="6">ฝูง 6 ตัว (♂♀ สลับกัน)</option></select>
+        <span class="edEd">แก้ทั้งฝูง</span><label class="edEd"><input type="checkbox" id="edAll" checked> <span id="edAllT"></span></label>
+        <span>สายพันธุ์</span><span><select id="edSpecies"></select> <input type="text" id="edNewSp" maxlength="24" placeholder="ชื่อสายพันธุ์ใหม่" style="margin-top:4px"></span>
+        <span>📏 ขนาดตัวเต็มวัย</span><span><input type="range" id="edOcLen" min="0" max="1000" value="500" style="width:100%"><br><b id="edOcLenT"></b><canvas id="edCmp" width="300" height="120" style="width:100%;border-radius:10px;margin-top:4px"></canvas></span>
+      </div>
+      <div><canvas id="edPreview"></canvas><div class="muted" style="text-align:center">ตัวอย่างการว่ายจริง <label><input type="checkbox" id="edSpin"> 🔄 หมุนดูรอบตัว</label></div>
+        <div id="edShape"><b>🫧 ปั้นทรงตัว</b> <button data-sh="auto" class="on">อัตโนมัติ</button><button data-sh="slim">เพรียว</button><button data-sh="round">กลม</button><button data-sh="puff">ป่อง</button><button data-sh="flat">แบน</button>
+        <div class="muted">ลาก<b>วงแหวน</b>ออก = ส่วนนั้นอ้วนขึ้น · ดันเข้า = แบนลง · ลากที่ว่างเพื่อหมุนดู 3D</div><div id="edShapeT" style="font-weight:700;color:var(--ok);min-height:20px"></div></div>
+        <div id="edSwim"><b>🏊 ท่าว่าย</b> <button data-sw="fish" class="on">🐟 ปลาทั่วไป</button><button data-sw="dolphin">🐬 โลมา</button><button data-sw="turtle">🐢 เต่า</button>
+        <div class="muted" id="edSwimT"></div><div id="edFinTRow" style="display:none"><span id="edFinTL">🦵 ความหนาครีบ</span> <input type="range" id="edFinT" min="0" max="100" value="50" style="width:160px;vertical-align:middle"> <b id="edFinTV"></b></div></div></div>
+    </div>
+    <div class="hint">ปลาสายพันธุ์เดียวกันที่ <b>อิ่ม</b> และ <b>โตเต็มวัย</b> จะออกลูกกันเอง • ห่วงโซ่อาหาร: 🌿 กินสาหร่าย อาหารที่โปรย และซาก → ถูก 🐟 กิน → 🐟 ถูก 🦈 กิน • ผู้ล่ากินได้เฉพาะเหยื่อที่ไม่ใหญ่กว่าตัวเองมาก</div>
+  </div>
+
+  
+<div id="drawArea">
+  <div><div id="canvWrap"><div id="canvView"><canvas id="edGuide" width="512" height="256"></canvas><canvas id="edImg" width="512" height="256"></canvas><canvas id="edFin" width="512" height="256"></canvas><canvas id="edRoot" width="512" height="256"></canvas><canvas id="edLbl" width="512" height="256"></canvas><canvas id="edSel" width="512" height="256" style="pointer-events:none"></canvas></div></div>
+  <div id="viewBar"><button class="sm" id="ezOut" title="ซูมออก">➖</button><span id="ezZoom">100%</span><button class="sm" id="ezIn" title="ซูมเข้า">➕</button>
+   <button class="sm" id="ezRotL" title="หมุนซ้าย 15°">⟲</button><button class="sm" id="ezRotR" title="หมุนขวา 15°">⟳</button><button class="sm" id="ezReset" title="กลับมุมเดิม (กด 0)">↺ รีเซ็ตมุม</button>
+   <span class="muted">ล้อเมาส์ = ซูม · Shift+ล้อ = หมุน · Space/คลิกกลาง/คลิกขวาลาก = เลื่อน · มือถือ: 2 นิ้ว ซูม/หมุน/เลื่อน</span></div></div>
+  <div id="layerPanel">
+    <b>🗂️ เลเยอร์</b> <span class="muted">(บนสุด = อยู่หน้าสุด)</span>
+    <div id="layerList"></div>
+    <div class="lybtns"><button id="lyAdd" title="เพิ่มเลเยอร์">➕</button><button id="lyDup" title="ทำสำเนา">⧉</button><button id="lyUp" title="เลื่อนขึ้น">⬆</button><button id="lyDown" title="เลื่อนลง">⬇</button><button id="lyMerge" title="รวมลงเลเยอร์ข้างล่าง">⤓</button><button id="lyDel" title="ลบเลเยอร์">🗑️</button></div>
+    <label class="muted"><input type="checkbox" id="layerDim" checked> จางเลเยอร์ที่ไม่ได้เลือก</label>
+    <button id="rootBtn" style="width:100%;margin-top:6px" title="ทาสีแดงตรงโคนครีบ = จุดที่ครีบติดกับลำตัว">📍 ทาโคนครีบ</button>
+    <div class="muted" style="font-size:11px;margin-top:6px">ดับเบิลคลิกชื่อเพื่อเปลี่ยนชื่อ</div>
+  </div>
+  </div>
+  <div class="etools" id="edCommon">
+    <button id="edUndo">↶ ย้อน</button><button id="edClear">🗑️ ล้าง</button><button id="edFlip">↔️ พลิกภาพ</button>
+    <button id="edImport">📂 นำเข้า PNG</button><button id="edExport">💾 บันทึก PNG</button><button id="edSample">🎲 สุ่มปลาตัวอย่าง</button>
+    <input type="file" id="edFile" accept="image/png,image/*" style="display:none">
+  </div>
+  <div class="navrow"><button id="edPrev" class="big">← ย้อนกลับ</button><button id="edNext" class="big warm">ถัดไป →</button></div>
+</div></div>
+
+<div id="help" class="modal"><div class="card" style="max-width:620px;line-height:1.7">
+  <h2>🌊 วิธีดูแลทะเลให้สมดุล</h2>
+  <div>🔺 <b>ห่วงโซ่อาหาร 3 ชั้น</b>: 🌿 <b>ปลากินพืช</b> เล็มสาหร่าย กินอาหารที่โปรย และเก็บกินซากปลา → 🐟 <b>ปลากินเนื้อขนาดเล็ก</b> ล่าปลากินพืช → 🦈 <b>ปลากินเนื้อขนาดใหญ่</b> ล่าปลากินเนื้อขนาดเล็ก</div>
+  <div>⚖️ <b>ต้องมีครบทุกชั้นและจำนวนพอดี</b> ชั้นล่างต้องมากกว่าชั้นบน (ประมาณ 🌿 ≥ 3 เท่าของ 🐟 และ 🐟 ≥ 2 เท่าของ 🦈) ดูคะแนนและคำแนะนำได้ที่แผง <b>🔺 ห่วงโซ่อาหาร</b> • สมดุล ≥ 70 ทั้งวัน = นับเป็นวันสมดุลต่อเนื่อง</div>
+  <div>⚡ ปลาทุกตัวใช้พลังงานตลอดเวลา หิวก็จะหาอาหารหรือออกล่า พลังงานหมดนานเกินไปจะ <b>อดตาย</b> และกลายเป็นซากให้ปลากินพืช • ปลาแก่ตายตามอายุ</div>
+  <div>🫣 <b>ซ่อนตัว</b> เวลานักล่าเข้ามาใกล้ ปลามีโอกาสหนีไปซ่อน (ปลากินพืช 60% ปลากินเนื้อเล็ก 50%)ใน <b>แนวปะการัง</b> (ปลากินพืชซ่อนในดงสาหร่ายได้ด้วย และยังแทะสาหร่ายได้) ปลาที่ซ่อนอยู่จะถูกล่าไม่ได้ • 🪸 <b>วางปะการัง</b> เพิ่มที่ซ่อนได้ 12 แห่ง ช่วยให้ปลาเล็กรอด</div>
+  <div>📘 <b>สายพันธุ์</b> เปลี่ยนชื่อ สีประจำพันธุ์ และกำหนดว่าแต่ละพันธุ์ <b>วางไข่ครั้งละกี่ฟอง</b> • 🫣 โอกาสซ่อนตัวพ้นนักล่า: ปลากินพืช 60% · ปลากินเนื้อเล็ก 50%</div>
+  <div>🐠 <b>อควาเรียม</b> เดินชมปลาทุกตัวในอุโมงค์กระจก ตู้ละสายพันธุ์ มีป้ายบอกข้อมูล พันธุ์ที่สูญพันธุ์จะเหลือโมเดลจำลอง 🗿 · บนมือถือใช้ 🧭 หมุนตามเครื่อง และ 👓 แว่น VR ได้ · 📲 ใช้โทรศัพท์เป็นแว่น VR (หันหัวเพื่อมอง) แล้วเดินด้วย W A S D บนคอม</div>
+  <div>💕 <b>จับคู่</b> เลือกแม่ ♀ และพ่อ ♂ เอง (ต้องกินอาหารชนิดเดียวกัน ข้ามสายพันธุ์ได้ลูกผสม) ลูกตัวผู้หน้าตาเหมือนพ่อ ลูกตัวเมียหน้าตาเหมือนแม่ (ไม่สุ่ม) ถ้าข้ามสายพันธุ์ เลือกเองได้ว่าลูกได้ หัว/ตัว/หาง/ครีบ จากใคร คู่ที่จับไว้จะว่ายไปด้วยกันและวางไข่ทุกครั้งที่พร้อม • 🥚 <b>ไข่ปลา</b> แม่ปลาวางไข่ในแนวปะการังหรือดงสาหร่าย ดูได้ว่าไข่ของใคร ฟักเมื่อไร และลูกในไข่หน้าตาแบบไหน (ยิ่งใกล้ฟักยิ่งเห็นชัด) คลิกที่ไข่ในทะเลก็ได้</div>
+  <div>💕 ปลา ♂♀ <b>สายพันธุ์เดียวกัน</b> ที่โตเต็มวัยและอิ่ม จะออกลูกเอง ลูกค่อย ๆ โตขึ้น (สูงสุด 100 ตัวในทะเล)</div>
+  <div>🧬 <b>สร้างปลา</b> วาดเอง → กำหนดหัว/ตัว/หาง/ครีบ → เลือก <b>กินอะไร</b> ขนาด (เทียบกับคน 1.75 ม.) และปล่อยเป็นตัว คู่ หรือฝูง • 🎲 <b>ปลาตัวอย่าง</b> ปล่อยปลาสุ่ม 1 คู่ตามชั้นที่เลือก</div>
+  <div>🍤 <b>โปรยอาหาร</b> ช่วยปลากินพืช · 🌿 <b>ปลูกสาหร่าย</b> เพิ่มดงอาหาร (สาหร่ายงอกใหม่เองเรื่อย ๆ แม้ถูกกินจนหมด และดงที่งามจะแตกดงใหม่ออกไปเอง สูงสุด 20 ดง) · 🎣 <b>จับปลา</b> เอาปลาที่มากเกินออก</div>
+  <div>☑️ <b>เลือกหลายตัว</b> กด Shift/Ctrl ค้างแล้วคลิกปลา หรือกดปุ่ม ☑️ ในรายการปลา · <b>ทั้งหมด✓</b> เลือกทุกตัวในหมวดที่ดูอยู่ · <b>☑️ ทั้งพันธุ์</b> ในหน้าข้อมูลปลา แล้วเปลี่ยนอาหาร ปรับขนาด หรือจับขึ้นทีเดียวหลายตัว</div>
+  <div>🖱️ คลิกปลาเพื่อดูพลังงาน สถานะ เปลี่ยนอาหาร ปรับขนาด หรือติดตามด้วยกล้อง • ลากเพื่อหมุนกล้อง ล้อเมาส์ซูม • คลิกขวา/Esc = เลิกใช้เครื่องมือ</div>
+  <div>📖 <b>สมุดสะสม</b> ความสำเร็จ สถิติ สายพันธุ์ และอัลบั้มรูป • 📷 <b>ถ่ายรูป</b> ใส่ฟิลเตอร์/กรอบ • 📤 แชร์ปลาเป็นการ์ดรูปหรือรหัสให้เพื่อนนำเข้า</div>
+  <div>🎨 <b>โหมดอิสระ</b> ปิดห่วงโซ่อาหาร ปลาไม่หิว ไม่ล่ากัน ไม่ตาย</div>
+  <div class="muted" style="margin-top:8px">เกมบันทึกอัตโนมัติ เวลาเดินเฉพาะตอนเปิดเกม ปรับความเร็วได้ ⏸ 1× 2× 4×</div>
+  <div style="display:flex;justify-content:space-between;margin-top:10px"><button id="resetBtn">🗑️ เริ่มทะเลใหม่</button><button class="big warm" data-close>ลงทะเลเลย!</button></div>
+</div></div>
+
+<!-- 📖 book -->
+<div id="pairModal" class="modal"><div class="card">
+  <h2><span>💕 จับคู่ปลา</span><button class="sm" data-close>✕</button></h2>
+  <div class="pgrid"><div><b>♂ ตัวผู้</b><div class="plist" id="pmM"></div></div><div class="pmid" id="pmMid"></div><div><b>♀ ตัวเมีย</b><div class="plist" id="pmF"></div></div></div>
+</div></div>
+<div id="spModal" class="modal"><div class="card" style="width:min(760px,95vw)">
+  <h2><span>📘 ตั้งค่าสายพันธุ์</span><button class="sm" data-close>✕</button></h2>
+  <div class="sgrid" style="width:auto"><div class="slist" id="spList" style="max-height:60vh;overflow:auto"></div><div id="spEdit"></div></div>
+</div></div>
+<div id="aqUI">
+  <div id="aqTop" class="panel"><b>🐠 อควาเรียมอุโมงค์</b> <span id="aqSec"></span><div id="aqSrc" class="muted"></div><div id="aqPair"></div></div>
+  <div id="aqBar" class="panel">
+    <button id="aqBack" class="big" title="ถอยหลัง (กดค้าง)">◀</button><button id="aqFwd" class="big" title="เดินหน้า (กดค้าง)">▶</button>
+    <button id="aqAuto" title="เดินชมเองช้า ๆ">🚶 เดินเอง</button><button id="aqGyro" title="หันมองตามการหมุนโทรศัพท์">🧭 หมุนตามมือถือ</button>
+    <button id="aqVR" title="แบ่งจอสำหรับแว่น VR แบบสวมโทรศัพท์">👓 แว่น VR</button><button id="aqMir" title="คอมแสดงภาพแยกซ้าย-ขวาสำหรับแว่น VR แล้วใช้แอปสะท้อนจอส่งไปโทรศัพท์ · หันมองด้วยเมาส์">🖥️ จอ VR (สะท้อนจอ)</button><button id="aqLink" title="ส่งทะเลไปดูบนโทรศัพท์">📲 เชื่อมโทรศัพท์</button>
+    <button id="aqExit" class="warm">✕ ออก</button>
+  </div>
+  <button id="aqVRExit">✕ ออกจาก VR</button>
+  <div id="aqMirUI" class="panel"><b>🖥️ จอ VR สำหรับสะท้อนไปโทรศัพท์</b><br>👁️ ระยะห่างตา <input type="range" id="aqMirEye" min="20" max="110" value="64" style="width:140px;vertical-align:middle"> <b id="aqMirEyeV"></b> · 🔭 มุมกว้าง <input type="range" id="aqMirFov" min="55" max="115" value="85" style="width:140px;vertical-align:middle"> <b id="aqMirFovV"></b><div class="muted">คลิกจอ = หันมองด้วยเมาส์ (Esc ปลดเมาส์) · W A S D เดิน · คลิกอีกครั้ง = เดินเอง/หยุด</div></div>
+</div>
+<div id="aqStart" class="modal"><div class="card" style="width:min(420px,92vw);text-align:center;line-height:1.7">
+  <div style="font-size:54px">🥽</div><h2 style="justify-content:center">อควาเรียม VR</h2>
+  <div>แตะปุ่มแล้วใส่โทรศัพท์ในแว่นกระดาษ <b>แนวนอน</b><br>หันหัวไปทางไหน ภาพก็หันตาม · <b>เดินชมเองอัตโนมัติ</b> (แตะจอ/ปุ่มแว่นเพื่อหยุด)<br>ปลาในอควาเรียมจะล็อกไว้ตามตอนกดเริ่ม จนกว่าจะออกจาก VR<br>ถ้าเปิดเกมบนคอมไว้ กด W A S D คุมเองได้ ปล่อยแล้วจะเดินชมต่อเอง</div>
+  <div id="aqStartSrc" style="margin-top:10px;font-weight:700"></div><div id="aqStartStat" style="color:var(--ok);font-weight:700;min-height:20px"></div>
+  <button id="aqGo" class="big warm" style="margin-top:12px;font-size:20px;padding:14px 26px">👓 เริ่ม VR</button>
+  <div style="margin-top:8px"><button class="sm" data-close>ดูแบบปกติ (ลากนิ้วหันมอง)</button></div>
+</div></div>
+<div id="aqModal" class="modal"><div class="card" style="width:min(560px,95vw)">
+  <h2><span>📲 ดูอควาเรียมบนโทรศัพท์</span><button class="sm" data-close>✕</button></h2>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+    <canvas id="aqQR" style="display:none;width:150px;height:150px;border-radius:10px;image-rendering:pixelated"></canvas>
+    <div style="flex:1;min-width:200px;line-height:1.6">
+      <b>🥽 ใช้โทรศัพท์เป็นแว่น VR เดินด้วยคอม</b><br>
+      <b>1.</b> เปิดเกมนี้บนคอมค้างไว้ (ไม่ต้องกดอะไรต่อ)<br>
+      <b>2.</b> สแกน QR ด้วยโทรศัพท์ (ล็อกอิน Claude บัญชีเดียวกัน) จะเข้าอควาเรียมทันที แตะ <b>👓 เริ่ม VR</b> แล้วใส่แว่นกระดาษ<br>
+      <b>3.</b> สองเครื่องจะเชื่อมกันเองและส่งปลาไปให้ · หันหัว = หันมอง (จอคอมหันตาม) · <b>W A S D บนคอม</b> = เดิน
+      <div class="muted" id="aqUrl" style="word-break:break-all;margin-top:6px"></div>
+    </div>
+  </div>
+  <div class="muted" style="margin-top:10px">หรือส่งทะเลไปดูทีหลังโดยไม่ต้องเชื่อมสด:</div>
+  <div id="aqCloudInfo" class="muted" style="margin-top:4px"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+    <button id="aqUp" class="warm">📤 ส่งทะเลขึ้นคลาวด์</button><button id="aqDown">📥 เปิดทะเลที่ส่งมา</button><button id="aqLocal">🌊 กลับไปดูทะเลในเครื่องนี้</button><button id="aqCopy">📋 คัดลอกลิงก์</button>
+  </div>
+  <div id="aqLinkMsg" style="margin-top:8px;min-height:20px"></div>
+  <div class="muted" style="margin-top:6px">ข้อมูลที่ส่งเก็บไว้ในพื้นที่ส่วนตัวของบัญชีคุณ คนอื่นมองไม่เห็น · เล่นบนโทรศัพท์โดยตรงก็กด 🐠 อควาเรียม ได้เลย ไม่ต้องส่ง</div>
+</div></div>
+<div id="eggModal" class="modal"><div class="card" style="width:min(640px,95vw)">
+  <h2><span>🥚 ไข่ปลาในทะเล</span><button class="sm" data-close>✕</button></h2>
+  <div id="eggBody" style="max-height:66vh;overflow:auto"></div>
+</div></div>
+
+<div id="bookModal" class="modal"><div class="card">
+  <h2><span>📖 สมุดสะสม</span><span style="display:flex;gap:6px"><button class="sm" id="bookImport">📥 นำเข้าปลา</button><button class="sm" data-close>✕</button></span></h2>
+  <div id="bookHead"></div>
+  <div class="btabs"><button class="sm on" data-bt="ach">🏆 ความสำเร็จ & สถิติ</button><button class="sm" data-bt="species">📘 สายพันธุ์</button><button class="sm" data-bt="sea">🔺 ห่วงโซ่ & ทะเล</button><button class="sm" data-bt="album">🖼️ อัลบั้มรูป</button></div>
+  <div id="bookBody"></div>
+</div></div>
+
+<!-- 📷 photo -->
+<div id="photoBar" class="panel">
+  <button class="big warm" id="phShot">📸 ถ่าย</button>
+  <span class="muted">ฟิลเตอร์</span><select id="phFilter"><option value="none">ปกติ</option><option value="vivid">สีสด</option><option value="sepia">ซีเปีย</option><option value="bw">ขาวดำ</option><option value="deep">ทะเลลึก</option><option value="dream">ฝัน</option></select>
+  <span class="muted">กรอบ</span><select id="phFrame"><option value="none">ไม่มี</option><option value="polaroid">โพลารอยด์</option><option value="film">ฟิล์ม</option><option value="round">ขอบมืด</option></select>
+  <label class="muted"><input type="checkbox" id="phStamp" checked> ใส่ชื่อ/วันที่</label>
+  <span class="muted">ลากเพื่อจัดมุม · Space = ถ่าย</span>
+  <button id="phExit">✕ ออก</button>
+</div>
+<div id="phFlash"></div>
+<div id="photoRes" class="modal"><div class="card">
+  <h2><span>📸 รูปของคุณ (เก็บในอัลบั้มแล้ว)</span><button class="sm" data-close>✕</button></h2>
+  <img id="phImg">
+  <div style="display:flex;gap:8px;justify-content:center;margin-top:10px"><button id="phSave" class="warm">💾 บันทึกรูป</button><button id="phShare">📤 แชร์</button><button id="phDel">🗑️ ลบ</button></div>
+</div></div>
+
+<!-- 📤 share & 📥 import -->
+<div id="shareModal" class="modal"><div class="card">
+  <h2><span>📤 แชร์</span><button class="sm" data-close>✕</button></h2>
+  <img id="shCard">
+  <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap"><button id="shSaveCard" class="warm">🖼️ บันทึกการ์ดรูป</button><button id="shShareCard">📤 แชร์การ์ด</button></div>
+  <b>🧬 รหัสสำหรับให้เพื่อนนำเข้า</b> <span class="muted" id="shKb"></span>
+  <textarea id="shCode" readonly></textarea>
+  <div style="display:flex;gap:8px;margin-top:6px"><button id="shCopy">📋 คัดลอกรหัส</button><button id="shFile">💾 บันทึกเป็นไฟล์</button></div>
+  <div class="muted" style="margin-top:6px">เพื่อนเปิดเกมนี้ → 📖 สมุดสะสม → 📥 นำเข้า แล้ววางรหัส หรือเลือกไฟล์</div>
+</div></div>
+<div id="importModal" class="modal"><div class="card">
+  <h2><span>📥 นำเข้าปลาจากเพื่อน</span><button class="sm" data-close>✕</button></h2>
+  <textarea id="imCode" placeholder="วางรหัส FISHFARM1:... ที่นี่" style="height:140px"></textarea>
+  <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><input type="file" id="imFile" accept=".txt,text/plain"><span style="flex:1"></span><button id="imGo" class="warm">📥 นำเข้า</button></div>
+  <div class="muted" style="margin-top:6px">ปลาจะว่ายเข้าทะเลพร้อมชนิดอาหารเดิม</div>
+</div></div>
+
+<script type="module" src="js/sea.js"></script>
+</body>
+</html>
