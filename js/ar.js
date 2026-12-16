@@ -180,12 +180,13 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   }
   async function populate(){
     const my = ++st.build; clearFish();
+    let fromCloud = false;
     if (st.src === 'cloud'){
       setMsg('☁️ กำลังโหลดปลาที่คอมส่งมา...'); const m = await D.cloud.check(true); if (my !== st.build || !st.active) return;
-      if (!m || !m.fish.length){ pool = []; setMsg(); D.toast('ยังไม่มีปลาที่ส่งมาจากคอม เปิดเกมบนคอมแล้วกดปุ่ม 📷 AR ที่คอมก่อน (ล็อกอินบัญชีเดียวกัน)', null, 8000); return; }
-      snap = { fish: m.fish, designs: {} };
+      if (!m || !m.fish.length){ D.toast('ไม่พบปลาที่ส่งมาจากคอม จึงใช้ปลาในเครื่องนี้แทน', null, 4000); snap = D.snapshot(); }
+      else { snap = { fish: m.fish, designs: {} }; fromCloud = true; }
     } else snap = D.snapshot();
-    const all = snap.fish.filter(f => st.src === 'cloud' || snap.designs[f.d]?.fd); pool = mixed(all);
+    const all = snap.fish.filter(f => fromCloud || snap.designs[f.d]?.fd); pool = mixed(all);
     $('arN').max = Math.max(1, Math.min(40, pool.length)); if (st.count > +$('arN').max) st.count = +$('arN').max; $('arN').value = st.count; $('arNV').textContent = st.count + ' ตัว';
     if (!pool.length){ D.toast('ยังไม่มีปลาในทะเล สร้างปลาหรือปล่อยปลาตัวอย่างก่อนนะ'); return; }
     await fill(my);
@@ -750,7 +751,7 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   $('arResend').onclick = () => D.cloud.publish(true).then(linkStatus);
   $('arCopy').onclick = async () => { try { await navigator.clipboard.writeText(LINK); D.toast('📋 คัดลอกลิงก์แล้ว'); } catch { D.toast('คัดลอกไม่ได้ ลองสแกน QR แทน'); } };
   $('arHere').onclick = () => { closeLink(); enter('local'); };
-  $('arStartGo').onclick = () => { sm.style.display = 'none'; enter('cloud'); };
+  $('arStartGo').onclick = () => { sm.style.display = 'none'; enter(camOnly ? 'local' : 'cloud'); };
   $('arStartLocal').onclick = () => { sm.style.display = 'none'; enter('local'); };
   // the 📷 button: on a phone go straight in; on a computer connect the phone first
   function press(){ if (st.active) return; if (touch) enter('local'); else openLink(); }
