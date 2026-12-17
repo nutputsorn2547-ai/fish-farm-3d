@@ -194,7 +194,21 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
     if (!pool.length){ D.toast('ยังไม่มีปลาในทะเล สร้างปลาหรือปล่อยปลาตัวอย่างก่อนนะ'); return; }
     await fill(my);
   }
+  const V = { O: new THREE.Vector3(), F: new THREE.Vector3(), ex: new THREE.Vector3(), ey: new THREE.Vector3(), tx: 1, ty: 1, ok: false }, tq = new THREE.Vector3();
+  function viewBasis(){   // where the camera looks and how its picture maps to -1..1, to know which fish are on screen (works in WebXR and without)
+    const o = rayO, d = rayD; viewRay(0, 0); V.O.copy(o); V.F.copy(d); viewRay(1, 0); let c = d.dot(V.F); V.ex.copy(d).addScaledVector(V.F, -c); V.tx = V.ex.length()/Math.max(.2, c); V.ex.normalize();
+    viewRay(0, 1); c = d.dot(V.F); V.ey.copy(d).addScaledVector(V.F, -c); V.ty = V.ey.length()/Math.max(.2, c); V.ey.normalize(); V.ok = true;
+  }
+  function onScreen(a){   // sets a.ndx / a.ndy (screen position -1..1) and returns whether the fish is in the picture
+    tq.set(a.pos.x - V.O.x, a.pos.y + st.fy - V.O.y, a.pos.z - V.O.z); const z = tq.dot(V.F); if (z < .15){ a.ndx = a.ndx || 0; return false; }
+    a.ndx = tq.dot(V.ex)/(z*V.tx); a.ndy = tq.dot(V.ey)/(z*V.ty); return Math.abs(a.ndx) < 1.1 && Math.abs(a.ndy) < 1.1;
+  }
+  function pickInView(a){   // no area limit: always swim across what the camera sees, from one side of the screen to the other
+    const s = a.disp, side = a.ndx ? -Math.sign(a.ndx) : (Math.random() < .5 ? -1 : 1), dd = Math.max(.9 + s*.8, rand(.9, 3.4)); viewRay(side*rand(.45, .92), rand(-.6, .6));
+    a.tgt.set(rayO.x + rayD.x*dd, clamp(rayO.y + rayD.y*dd - st.fy, Math.max(.1, s*.3), Math.max(.5, ceil() - s*.2)), rayO.z + rayD.z*dd); a.tT = rand(3, 6);
+  }
   function pickTarget(a){
+    if (st.area === 'free' && V.ok) return pickInView(a);
     const s = a.disp, rmin = .6 + s*.7, cur = Math.atan2(a.pos.x - st.cx, a.pos.z - st.cz), az = cur + a.way*rand(.5, 1.3);   // keep circling the same way round you
     const rmax = Math.max(rmin + .4, limitR(az) - .3 - s*.35), r = rand(rmin, rmax);
     const lo = Math.max(.1, s*.3), hi = Math.max(lo + .2, ceil() - s*.2);
@@ -204,18 +218,20 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
   const des = new THREE.Vector3(), v3 = new THREE.Vector3();
   function swim(dt){
     const vy = st.vy - st.fy;   // the viewer's height above the floor
+    viewBasis();
     for (const a of fish){
+      a.vis = onScreen(a); a.offT = a.vis ? 0 : (a.offT || 0) + dt; if (st.area === 'free' && a.offT > 1.3){ a.offT = 0; pickInView(a); }
       a.disp = lerp(a.disp, a.s0*st.scale, Math.min(1, dt*3)); a.grp.scale.setScalar(a.disp); const s = Math.max(.05, a.disp);
       const sp = SPD[a.rec.role]*(.7 + .4*Math.sqrt(s)); a.tT -= dt;
       if (a.tT < 0 || a.pos.distanceTo(a.tgt) < .3 + s*.4) pickTarget(a);
       des.subVectors(a.tgt, a.pos).normalize().multiplyScalar(sp);
       if (a.feedT > 0 && st.touch){ a.feedT -= dt; feedFish(a, s, sp, dt); } else if (st.touch && hand.has) touchFish(a, s, dt);
       v3.set(a.pos.x - st.vx, a.pos.y - vy, a.pos.z - st.vz); const dc = v3.length(), minD = .5 + s*.7;   // never swim into the viewer
-      if (dc < minD){ v3.normalize(); des.addScaledVector(v3, 1.2 + 2.2*(1 - dc/minD)); if (dc < minD*.6) a.pos.set(st.vx, vy, st.vz).addScaledVector(v3, minD*.6); }
+      if (dc < minD){ v3.normalize(); des.addScaledVector(v3, 1.2 + 2.2*(1 - dc/minD)); if (dc < minD*.6) a.pos.addScaledVector(v3, (minD*.6 - dc)*Math.min(1, dt*5)); }   // pushed out smoothly, never snapped
       a.vel.lerp(des, Math.min(1, dt*.9)); a.pos.addScaledVector(a.vel, dt);
       const dx = a.pos.x - st.cx, dz = a.pos.z - st.cz, r = Math.hypot(dx, dz), L = Math.max(.7, limitR(Math.atan2(dx, dz)) - .1 - s*.3);   // stay inside the room
       if (r > L){
-        if (st.area === 'free'){ a.vel.x -= dx/r*dt*2.5; a.vel.z -= dz/r*dt*2.5; if (r > L + 4){ const k = (L + 4)/r; a.pos.x = st.cx + dx*k; a.pos.z = st.cz + dz*k; } }   // no wall: a gentle pull back toward you
+        if (st.area === 'free'){ const pull = dt*(2.5 + (r - L)*2); a.vel.x -= dx/r*pull; a.vel.z -= dz/r*pull; }   // no wall: a gentle pull back toward you
         else { const k = L/r; a.pos.x = st.cx + dx*k; a.pos.z = st.cz + dz*k; }
       }
       a.pos.y = clamp(a.pos.y, Math.max(.08, s*.2), Math.max(.4, ceil()));
@@ -226,7 +242,8 @@ export function initAR(D){            // D: { snapshot(), toast(html, _, ms), on
       const rel = Math.min(8, spd/Math.max(.25, s)), q = a.sq > 0 ? Math.min(1, a.sq) : 0;
       a.ph += dt*((2.2 + rel*2.5)/Math.max(.5, Math.sqrt(s))*2.4 + q*16); a.fph += dt*(3 + spd + q*10);   // a touched fish thrashes faster
       a.grp.position.copy(a.pos); a.grp.rotation.set(0, a.yaw, a.pitch);
-      if (dc > 9 && (st.frame + a.pi) % 2) continue;   // far away: wiggle less often
+      if (!a.vis && a.offT > .4) continue;   // out of the picture: no need to bend its body
+      if (dc > 4 && (st.frame + a.pi) % 2) continue;   // far away: wiggle less often
       deformRig(a.m.rig, a.ph, a.fph, .05 + Math.min(.08, rel*.06) + q*.1, clamp(a.bend + a.sqSide*q*.55, -.8, .8));   // and curls its body away from the side that was touched
     }
   }
